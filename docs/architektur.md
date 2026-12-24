@@ -30,9 +30,13 @@ flowchart LR
 1. Die Sitzung endet, der Hook legt nur einen Auftrag ab.
 2. Ein eigener Prozess liest das Transkript und macht daraus eine `Session`.
 3. Der Secret-Filter läuft, danach fasst ein Modell zusammen.
-4. Die Antwort wird noch einmal gefiltert und gespeichert. Gleiche Sitzung bedeutet gleicher Eintrag.
+4. Die Antwort wird noch einmal gefiltert und gespeichert. Gleiche Sitzung bedeutet gleicher Eintrag. Hast du ihn von Hand geändert oder gelöscht, bleibt er unverändert.
 
 Der Umweg über einen Auftrag ist nötig, weil Claude Code einem Hook aus einem Plugin am Sitzungsende nur 1,5 Sekunden gibt ([Dokumentation](https://code.claude.com/docs/en/hooks), geprüft am 24.12.2026).
+
+## Abgleich
+
+Jede Änderung bekommt eine fortlaufende Nummer, auf dem Gerät und auf dem Server. Übertragen wird alles seit der letzten bekannten Nummer. Bei gleichzeitiger Änderung gilt, was zuerst beim Server ankam, die andere Fassung bleibt als Konfliktkopie. Uhrzeiten entscheiden nie, weil sie falsch gehen können.
 
 ## Welche Daten den Mac verlassen
 

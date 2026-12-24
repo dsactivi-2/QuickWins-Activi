@@ -1,5 +1,7 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import PackageDescription
+
+let strict: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 
 let package = Package(
     name: "quickwins-activi",
@@ -8,9 +10,23 @@ let package = Package(
         .library(name: "QuickWinsCore", targets: ["QuickWinsCore"]),
         .executable(name: "quickwins", targets: ["QuickWinsCLI"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.6.0")
+    ],
     targets: [
-        .target(name: "QuickWinsCore"),
-        .executableTarget(name: "QuickWinsCLI", dependencies: ["QuickWinsCore"]),
-        .testTarget(name: "QuickWinsCoreTests", dependencies: ["QuickWinsCore"]),
+        .target(name: "QuickWinsCore", swiftSettings: strict),
+        .executableTarget(
+            name: "QuickWinsCLI",
+            dependencies: [
+                "QuickWinsCore",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ],
+            swiftSettings: strict
+        ),
+        .testTarget(
+            name: "QuickWinsCoreTests",
+            dependencies: ["QuickWinsCore"],
+            swiftSettings: strict
+        ),
     ]
 )
