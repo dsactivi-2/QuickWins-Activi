@@ -4,7 +4,7 @@ Arbeitstagebuch, das sich aus Sitzungen mit Claude Code, Codex, Hermes und Pi se
 
 **Stand:** Projektgerüst, Regeln, Prüfungen und Backlog. Die App ist noch nicht gebaut.
 
-## Einrichtung wiederholen
+## Main-Schutz einschalten
 
 Auf dem Mac, im Projektordner. Gebraucht werden `git`, [`gh`](https://cli.github.com) und Claude Code.
 
@@ -13,7 +13,7 @@ gh auth login
 python3 scripts/einrichten.py
 ```
 
-Für dieses Repo ist das bereits erledigt. Das Skript lädt den Code hoch, erstellt Labels, Issues und Verknüpfungen, schaltet den Main-Schutz ein und installiert die Triage-Skill. Es lässt sich wiederholen. `--nur-pruefen` zeigt nur den Backlog.
+Code, Labels und Issues sind schon angelegt. Einmal nötig ist das Skript noch für den Main-Schutz, Vorhandenes lässt es unverändert. Es lädt den Code hoch, erstellt Labels, Issues und Verknüpfungen, schaltet den Main-Schutz ein und installiert die Triage-Skill. Es lässt sich wiederholen. `--nur-pruefen` zeigt nur den Backlog.
 
 ## Arbeiten
 
