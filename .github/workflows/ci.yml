@@ -1,0 +1,95 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1" # neue Schwachstellen auch ohne Änderung finden
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  swift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: swift:6.4
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Format und Stil
+        run: swift format lint --strict --recursive Package.swift Sources Tests
+      - name: Bauen und testen
+        run: swift test -Xswiftc -warnings-as-errors
+
+  projekt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Backlog und Einrichtungsskript testen
+        run: python3 -m unittest discover -s scripts -v
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Gitleaks über die ganze Historie
+        run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact --verbose .
+
+  abhaengigkeiten:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Bekannte Schwachstellen mit OSV-Scanner
+        run: go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.8.1 scan source --recursive --allow-no-lockfiles .
+
+  workflows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fehler in Workflows mit actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Sicherheit der Workflows mit zizmor
+        run: pipx run zizmor==1.33.1 --offline .
+
+  # Einzige Pflichtprüfung im Main-Schutz. Neue Jobs hier unter `needs` eintragen.
+  ci-ok:
+    if: always()
+    needs: [swift, projekt, secrets, abhaengigkeiten, workflows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Alle Prüfungen bestanden
+        env:
+          FEHLER: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        run: test "$FEHLER" = "false"

@@ -1,0 +1,13 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+__pycache__/
+*.app
+*.db
+*.db-*
+.env
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md

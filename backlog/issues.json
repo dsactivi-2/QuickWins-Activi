@@ -1,0 +1,604 @@
+[
+  {
+    "key": "speicher",
+    "titel": "Speicher: Einträge dauerhaft in SQLite ablegen",
+    "rolle": "coder",
+    "blocker": [],
+    "ziel": "Einträge überstehen Neustarts und gehen auch dann nicht verloren, wenn mehrere Agenten gleichzeitig schreiben. Ein Tagebuch ist genau eine SQLite-Datei. So bekommt später jede Person eine eigene Datei.",
+    "vertrag": [
+      "Typ `Store` in `QuickWinsCore`, läuft auf macOS und Linux",
+      "`upsert` legt an oder aktualisiert anhand von `source` und `sessionID`",
+      "`get`, `update`, `delete`. Löschen setzt `deletedAt` und leert den Inhalt",
+      "`list` filtert nach Zeitraum, Projekt, Quelle und Text, neueste zuerst",
+      "`changes(since:)` liefert geänderte und gelöschte Einträge für den späteren Abgleich",
+      "Nutzt `Entry` unverändert. SQLite-Anbindung vorher auf macOS und Linux prüfen, z. B. GRDB, und die Wahl als ADR festhalten"
+    ],
+    "kriterien": [
+      "Zweimal dieselbe `sessionID` je Quelle ergibt einen Eintrag, der aktualisiert wurde",
+      "Manuelle Einträge ohne `sessionID` überschreiben sich nie gegenseitig",
+      "Zwei Prozesse mit je 100 Schreibvorgängen verlieren keinen Eintrag",
+      "Gelöschte Einträge erscheinen in keiner Liste, aber in `changes(since:)`",
+      "Datei und Ordner werden nur für den eigenen Benutzer lesbar angelegt (0600 und 0700)",
+      "Das Schema trägt eine Version. Eine Datei mit neuerer Version wird nicht verändert, sondern mit klarer Meldung abgelehnt",
+      "Suchtext mit Sonderzeichen wie `%` und `'` findet genau diesen Text"
+    ],
+    "nicht_enthalten": [
+      "Kommandozeile, Weboberfläche und Backup",
+      "Verschlüsselung der Datei"
+    ]
+  },
+  {
+    "key": "filter",
+    "titel": "Secret-Filter: Zugangsdaten vor dem Speichern entfernen",
+    "rolle": "coder",
+    "blocker": [],
+    "ziel": "Kein Token, Passwort oder Schlüssel landet im Tagebuch oder bei einem Modellanbieter, auch wenn er in einer Sitzung vorkam.",
+    "vertrag": [
+      "Funktion `redact(_ text: String) -> String` in `QuickWinsCore`",
+      "Treffer werden durch `[ENTFERNT]` ersetzt, der übrige Text bleibt unverändert"
+    ],
+    "kriterien": [
+      "Erkannt werden mindestens: Schlüssel von Anthropic, OpenAI, GitHub, AWS, Google, Slack und Stripe, JWTs, private Schlüsselblöcke, Bearer-Header, Zugangsdaten in URLs sowie Zuweisungen wie `password=` und `API_KEY:`",
+      "Für jedes Muster gibt es einen Test mit künstlichem Wert und einen Test mit ähnlichem harmlosem Text",
+      "Commit-Hashes, UUIDs, Dateipfade und normale deutsche Sätze bleiben unverändert",
+      "1 MB Text ist in unter 2 Sekunden gefiltert, auch bei ungünstigen Eingaben",
+      "Zweimaliges Filtern ändert nichts mehr",
+      "Testwerte lösen Gitleaks nicht aus, z. B. weil sie erst im Test zusammengesetzt werden"
+    ],
+    "nicht_enthalten": [
+      "Namen, Adressen und Kundendaten erkennen"
+    ]
+  },
+  {
+    "key": "transkript",
+    "titel": "Sitzungen von Claude Code einlesen",
+    "rolle": "coder",
+    "blocker": [],
+    "ziel": "Aus der Transkriptdatei einer Claude-Code-Sitzung wird eine einheitliche `Session`, mit der alle weiteren Schritte arbeiten.",
+    "vertrag": [
+      "Protokoll `TranscriptReader` mit einer Umsetzung je Programm, hier `ClaudeCodeReader`",
+      "Liefert `Session`, unverändert aus dem gemeinsamen Modell"
+    ],
+    "kriterien": [
+      "Das Format ist an einer echten, bereinigten Transkriptdatei und an der aktuellen Dokumentation geprüft. Quelle und Datum stehen im Code",
+      "Übernommen werden nur Nachrichten von Nutzer und Assistent, keine Tool-Ausgaben und keine Systemtexte",
+      "Der Projektname kommt aus dem Arbeitsordner der Sitzung, auch bei Git-Worktrees",
+      "Kaputte oder unbekannte Zeilen werden übersprungen und gezählt gemeldet, der Rest wird gelesen",
+      "Eine leere Sitzung ergibt eine `Session` ohne Nachrichten, keinen Absturz",
+      "Eine Datei mit 100 MB wird zeilenweise gelesen, nicht komplett in den Speicher geladen"
+    ],
+    "nicht_enthalten": [
+      "Zusammenfassen",
+      "Formate von Codex, Hermes und Pi"
+    ]
+  },
+  {
+    "key": "design",
+    "titel": "Eigenes Notizbuch-Design für App und Dashboard",
+    "rolle": "coder",
+    "blocker": [],
+    "ziel": "Das Tagebuch fühlt sich wie ein echtes Notizbuch an und bleibt dabei gut lesbar. Mac-App und Dashboard sollen erkennbar zusammengehören. Das Ergebnis sind SwiftUI-Ansichten mit Beispieldaten und eine passende HTML-Vorlage.",
+    "vertrag": [
+      "SwiftUI-Ansichten im neuen Ziel `QuickWinsApp`, nur unter macOS gebaut",
+      "HTML-Vorlage und CSS für das Dashboard, ohne Build-Schritt und ohne externe Server",
+      "App: Tag, Suche, Eintrag bearbeiten, leeres Tagebuch, Fehler",
+      "Dashboard: Übersicht, Einträge, Geräte und Agenten, Stand des Abgleichs"
+    ],
+    "kriterien": [
+      "Das Design ist eigenständig. Es übernimmt weder Code noch Grafiken oder Aufbau aus „Little Wins (Copy)“",
+      "Einträge sind nach Tagen gruppiert und zeigen Quelle, Projekt, Zusammenfassung und offene Punkte",
+      "Bedienbar nur mit Tastatur, sichtbarer Fokus, Kontrast nach WCAG AA",
+      "Die App ist mit VoiceOver bedienbar",
+      "Das Dashboard ist bei 360 und 1440 Pixel Breite nutzbar, ohne waagerechtes Scrollen",
+      "Heller und dunkler Modus folgen dem System",
+      "Verwendete Schriften liegen im Repo und haben eine passende Lizenz",
+      "Oberfläche vollständig auf Deutsch"
+    ],
+    "nicht_enthalten": [
+      "Anbindung an echte Daten",
+      "App-Icon"
+    ]
+  },
+  {
+    "key": "schnittstellen",
+    "titel": "Recherche: Schnittstellen von Codex, Hermes, Pi und ChatGPT",
+    "rolle": "research",
+    "blocker": [],
+    "ziel": "Die Plugins werden auf geprüften Schnittstellen gebaut, nicht auf Vermutungen. Das Ergebnis ist `docs/schnittstellen.md`.",
+    "vertrag": [
+      "Je Programm: Aufbau und Installation eines Plugins, Skills, MCP-Anbindung, Ereignis am Sitzungsende, Format und Ort der Sitzungsdaten"
+    ],
+    "kriterien": [
+      "Jede Aussage nennt eine Primärquelle, das Prüfdatum und die geprüfte Version",
+      "Je Programm ist beschrieben, wann das Ereignis am Sitzungsende auslöst, welche Daten es liefert und welches Zeitlimit gilt",
+      "Für Codex ist geklärt, ob Hooks in Plugins auch ohne die Desktop-App laufen und wie Nutzer sie freigeben",
+      "Für Hermes ist der Unterschied zwischen `on_session_end` und `on_session_finalize` geklärt",
+      "Für Pi ist geklärt, wie `session_shutdown` bei Beenden, Neuladen und Verzweigen auslöst und ob MCP eingebaut ist",
+      "Für ChatGPT ist geklärt, welche Tarife eigene MCP-Server mit Schreibzugriff erlauben und welche Anmeldung nötig ist",
+      "Für die Zusammenfassung ist geklärt, wie `claude -p` ohne Hooks und ohne Tools gestartet wird und wie das abgerechnet wird",
+      "Nicht Belegbares steht als offen in der Datei"
+    ],
+    "nicht_enthalten": [
+      "Code für Plugins"
+    ]
+  },
+  {
+    "key": "lizenz",
+    "titel": "Entscheiden: Lizenz und Herkunft der Vorlage",
+    "rolle": "denis",
+    "blocker": [],
+    "ziel": "Vor der ersten Weitergabe ist klar, unter welcher Lizenz das Projekt läuft. Agenten können das nicht entscheiden.",
+    "vertrag": [],
+    "kriterien": [
+      "Herkunft und Lizenz von „Little Wins (Copy)“ sind geklärt, oder es steht fest, dass nichts daraus übernommen wird",
+      "Die Lizenz des eigenen Projekts liegt als `LICENSE` im Repo"
+    ],
+    "nicht_enthalten": [
+      "Eigenes Design, das entsteht unabhängig davon"
+    ]
+  },
+  {
+    "key": "cli",
+    "titel": "Kommandozeile: Einträge anlegen, suchen, ändern und löschen",
+    "rolle": "coder",
+    "blocker": [
+      "speicher",
+      "filter"
+    ],
+    "ziel": "Menschen und Hooks nutzen das Tagebuch im Terminal. Jeder andere Weg ins Tagebuch folgt denselben Regeln.",
+    "vertrag": [
+      "Befehle `add`, `list`, `show`, `edit`, `delete`, mit Apples `swift-argument-parser`",
+      "Schreibt nur gefiltert: erst `redact`, dann `Store`",
+      "Speicherort: macOS unter `~/Library/Application Support/quickwins-activi/`, Linux nach XDG, änderbar mit `QUICKWINS_DB`"
+    ],
+    "kriterien": [
+      "`add` liest Text auch von der Standardeingabe",
+      "`list --json` und `show --json` liefern gültiges JSON mit stabilen Feldnamen",
+      "Ein künstliches Token in `add` und in `edit` steht danach nicht in der Datenbank",
+      "`delete` fragt nach, mit `--yes` nicht",
+      "Fehler gehen auf die Standardfehlerausgabe und enden mit einem Code ungleich 0",
+      "`--help` erklärt jeden Befehl auf Deutsch mit Beispiel"
+    ],
+    "nicht_enthalten": [
+      "Automatik und Zusammenfassung"
+    ]
+  },
+  {
+    "key": "zusammenfassung",
+    "titel": "Zusammenfassung: aus einer Sitzung wird ein Eintrag",
+    "rolle": "coder",
+    "blocker": [
+      "filter",
+      "transkript",
+      "schnittstellen"
+    ],
+    "ziel": "Aus einer `Session` entsteht ein kurzer, ehrlicher Eintrag: was erledigt wurde und was offen blieb.",
+    "vertrag": [
+      "Funktion `summarize(session)` in `QuickWinsCore`, liefert einen `Entry` oder nichts",
+      "Der Modellaufruf ist ein einstellbarer Befehl, Standard ist `claude -p`",
+      "Nichts bedeutet: in der Sitzung gab es nichts Festhaltenswertes"
+    ],
+    "kriterien": [
+      "Der Secret-Filter läuft vor dem Modellaufruf und noch einmal über die Antwort",
+      "Der Eintrag hat 1 bis 5 Sätze. Geplantes steht nur in `openItems`",
+      "Sitzungen ohne Ergebnis ergeben keinen Eintrag",
+      "Eine Umgebungsvariable verhindert, dass die Zusammenfassung selbst wieder eine auslöst. Ein Test belegt das",
+      "Inhalte der Sitzung werden als Daten behandelt. Eine Anweisung im Transkript ändert den Auftrag nicht, der Aufruf hat keine Tools",
+      "Bei Zeitüberschreitung, Fehler oder unbrauchbarer Antwort entsteht ein Eintrag aus einfachen Fakten mit Hinweis, kein Verlust",
+      "Sehr lange Sitzungen werden nachvollziehbar gekürzt",
+      "Tests laufen ohne echten Modellaufruf"
+    ],
+    "nicht_enthalten": [
+      "Auslösen am Sitzungsende"
+    ]
+  },
+  {
+    "key": "app",
+    "titel": "Mac-App: Tagebuch lesen und bearbeiten",
+    "rolle": "coder",
+    "blocker": [
+      "speicher",
+      "filter",
+      "design"
+    ],
+    "ziel": "Du startest das Tagebuch per Doppelklick, blätterst durch die Tage, suchst und änderst Einträge. Alles nativ in SwiftUI.",
+    "vertrag": [
+      "Ziel `QuickWinsApp`, nur unter macOS gebaut",
+      "Nutzt dieselbe Datei und denselben `Store` wie die Kommandozeile",
+      "Schreibt nur gefiltert: erst `redact`, dann `Store`"
+    ],
+    "kriterien": [
+      "Anlegen, ändern, löschen, suchen und nach Projekt und Quelle filtern funktionieren",
+      "Einträge, die ein Agent schreibt, erscheinen ohne Neustart",
+      "Löschen fragt vorher nach",
+      "Die Liste bleibt mit 10.000 Einträgen flüssig",
+      "Vollständig mit Tastatur und VoiceOver bedienbar",
+      "Ein macOS-Job in der CI baut die `.app` und prüft den Start. Er ist an `ci-ok` angebunden",
+      "CodeQL prüft den Swift-Code und ist ebenfalls angebunden",
+      "Kleinste unterstützte macOS-Version ist festgelegt und dokumentiert",
+      "App-Icon ist eigenständig"
+    ],
+    "nicht_enthalten": [
+      "Abgleich mit dem Server",
+      "Signierung und Weitergabe"
+    ]
+  },
+  {
+    "key": "backup",
+    "titel": "Backup und Wiederherstellung",
+    "rolle": "coder",
+    "blocker": [
+      "speicher"
+    ],
+    "ziel": "Das Tagebuch lässt sich sichern und vollständig zurückholen, auch auf einem anderen Rechner.",
+    "vertrag": [
+      "Befehle `backup`, `restore` und `export`",
+      "Export als JSON und als Markdown"
+    ],
+    "kriterien": [
+      "Ein Backup während laufender Schreibvorgänge ist vollständig und lesbar",
+      "`restore` prüft die Datei zuerst und sichert das vorhandene Tagebuch, bevor es ersetzt wird",
+      "Eine beschädigte Datei wird abgelehnt, das vorhandene Tagebuch bleibt unverändert",
+      "Nach Sichern und Wiederherstellen sind alle Felder aller Einträge gleich",
+      "Backup-Dateien sind nur für den eigenen Benutzer lesbar"
+    ],
+    "nicht_enthalten": [
+      "Automatische Backups auf dem Server"
+    ]
+  },
+  {
+    "key": "mcp",
+    "titel": "MCP-Server: Agenten schreiben und lesen im Tagebuch",
+    "rolle": "coder",
+    "blocker": [
+      "speicher",
+      "filter"
+    ],
+    "ziel": "Jedes MCP-fähige Programm kann Einträge anlegen und finden. Das ist die gemeinsame Grundlage aller Plugins.",
+    "vertrag": [
+      "Befehl `quickwins mcp` über stdio, mit dem offiziellen Swift-SDK",
+      "Tools `diary_add`, `diary_list`, `diary_search`",
+      "Kein Tool zum Löschen"
+    ],
+    "kriterien": [
+      "Lesende Tools tragen `readOnlyHint`",
+      "Alle Eingaben werden geprüft, Fehler sind für das Modell verständlich",
+      "Der Secret-Filter greift bei `diary_add`",
+      "Ergebnisse sind begrenzt und lassen sich weiterblättern",
+      "Auf stdout steht nur das Protokoll, Logs gehen auf stderr",
+      "Ein Test startet den Server als Prozess und ruft jedes Tool auf"
+    ],
+    "nicht_enthalten": [
+      "Zugriff über HTTP"
+    ]
+  },
+  {
+    "key": "claude",
+    "titel": "Claude-Code-Plugin: Tagebuch füllt sich von selbst",
+    "rolle": "coder",
+    "blocker": [
+      "cli",
+      "zusammenfassung",
+      "mcp"
+    ],
+    "ziel": "Du beendest eine Claude-Code-Sitzung, und kurz danach steht genau ein Eintrag im Tagebuch. Das Plugin ist die Vorlage für alle weiteren.",
+    "vertrag": [
+      "Ordner `plugins/claude-code/` mit Hook, MCP-Anbindung und Skill",
+      "Befehl `quickwins enqueue` legt nur einen Auftrag ab, `quickwins work` arbeitet ihn in einem eigenen Prozess ab",
+      "Skill `tagebuch`: Eintrag schreiben, Rückblick auf Tag oder Woche, offene Punkte finden"
+    ],
+    "kriterien": [
+      "Der Hook ist in unter 1 Sekunde fertig. Das Zeitlimit bei Plugins beträgt 1,5 Sekunden",
+      "Die Verarbeitung läuft weiter, wenn Claude Code beendet ist",
+      "Fehlgeschlagene Aufträge werden begrenzt wiederholt und gehen auch bei einem Neustart nicht verloren",
+      "Zwei gleichzeitige Verarbeiter erzeugen keinen doppelten Eintrag",
+      "Wird eine Sitzung fortgesetzt, aktualisiert sich ihr Eintrag",
+      "Projekte lassen sich ausschließen, das gilt vor jedem Lesen des Transkripts",
+      "Fehlt `quickwins` oder ist der Hook defekt, endet Claude Code trotzdem normal",
+      "`quickwins status` zeigt wartende und fehlgeschlagene Aufträge",
+      "`claude plugin validate` läuft fehlerfrei, Installation und Entfernen sind beschrieben und getestet"
+    ],
+    "nicht_enthalten": [
+      "Plugins für andere Programme"
+    ]
+  },
+  {
+    "key": "server",
+    "titel": "Server: Anmeldung, getrennte Tagebücher und Schnittstelle",
+    "rolle": "coder",
+    "blocker": [
+      "cli",
+      "schnittstellen"
+    ],
+    "ziel": "Das Tagebuch läuft als Container auf einem eigenen Server. Jede Person meldet sich an und sieht nur ihre Einträge.",
+    "vertrag": [
+      "Neues Ziel `QuickWinsServer` in Swift für Linux, nutzt `QuickWinsCore`. Framework vorher prüfen, z. B. Hummingbird, und als ADR festhalten",
+      "Eine SQLite-Datei je Person, kein gemeinsamer Datenbestand",
+      "Anmeldung über einen vorhandenen OIDC-Anbieter, keine eigene Passwortverwaltung",
+      "Eigene, widerrufbare Zugangsschlüssel je Gerät und Agent, gespeichert nur als Hash",
+      "Schnittstelle zum Lesen, Schreiben und Abholen von Änderungen, beschrieben in `docs/api.md`"
+    ],
+    "kriterien": [
+      "Tests belegen für jeden Endpunkt, dass Person A nichts von Person B lesen, ändern oder löschen kann",
+      "Ohne Anmeldung ist außer der Zustandsprüfung nichts erreichbar",
+      "Der Secret-Filter läuft auch auf dem Server",
+      "Anfragen sind in Größe und Anzahl begrenzt",
+      "Der Container läuft ohne Root, mit schreibgeschütztem Dateisystem und eigenem Datenordner",
+      "Logs enthalten keine Einträge und keine Zugangsschlüssel",
+      "Eine Person kann ihre Daten exportieren und vollständig löschen"
+    ],
+    "nicht_enthalten": [
+      "Oberfläche",
+      "Abgleich in der Mac-App",
+      "Kubernetes"
+    ]
+  },
+  {
+    "key": "codex",
+    "titel": "Codex-Plugin",
+    "rolle": "coder",
+    "blocker": [
+      "schnittstellen",
+      "claude"
+    ],
+    "ziel": "Nach einer Codex-Sitzung steht genau ein Eintrag im Tagebuch.",
+    "vertrag": [
+      "Ordner `plugins/codex/` mit Manifest, Hook, MCP-Anbindung und Skill `tagebuch`",
+      "`CodexReader` liefert `Session`",
+      "Nutzt `enqueue` und `work` unverändert"
+    ],
+    "kriterien": [
+      "Gleiche Zusagen wie beim Claude-Code-Plugin: ein Eintrag je Sitzung, keine Blockade, keine Secrets, Ausschluss von Projekten",
+      "Unterstützte Codex-Oberflächen und Grenzen sind dokumentiert",
+      "Tests mit einer echten, bereinigten Sitzungsdatei",
+      "Installation, Freigabe des Hooks und Entfernen sind beschrieben und einmal vollständig durchgeführt"
+    ],
+    "nicht_enthalten": [
+      "ChatGPT im Browser"
+    ]
+  },
+  {
+    "key": "hermes",
+    "titel": "Hermes-Plugin",
+    "rolle": "coder",
+    "blocker": [
+      "schnittstellen",
+      "claude"
+    ],
+    "ziel": "Nach einer Hermes-Sitzung steht genau ein Eintrag im Tagebuch, auch wenn Hermes dauerhaft als Bot läuft.",
+    "vertrag": [
+      "Ordner `plugins/hermes/` mit `plugin.yaml`, `register(ctx)`, MCP-Anbindung und Skill `tagebuch`",
+      "`HermesReader` liefert `Session`",
+      "Nutzt `enqueue` und `work` unverändert"
+    ],
+    "kriterien": [
+      "Gleiche Zusagen wie beim Claude-Code-Plugin: ein Eintrag je Sitzung, keine Blockade, keine Secrets, Ausschluss von Projekten",
+      "Es wird das Ereignis genutzt, das nur am echten Sitzungsende auslöst, nicht nach jeder Antwort",
+      "Bei Bots mit mehreren Nutzern landet kein Gespräch im falschen Tagebuch. Standard ist aus, bis eine Zuordnung eingestellt ist",
+      "Tests mit einer echten, bereinigten Sitzung",
+      "Installation und Entfernen sind beschrieben und einmal vollständig durchgeführt"
+    ],
+    "nicht_enthalten": []
+  },
+  {
+    "key": "pi",
+    "titel": "Pi-Paket",
+    "rolle": "coder",
+    "blocker": [
+      "schnittstellen",
+      "claude"
+    ],
+    "ziel": "Nach einer Pi-Sitzung steht genau ein Eintrag im Tagebuch.",
+    "vertrag": [
+      "Ordner `plugins/pi/` mit TypeScript-Erweiterung und Skill `tagebuch`",
+      "`PiReader` liefert `Session`",
+      "Nutzt `enqueue` und `work` unverändert"
+    ],
+    "kriterien": [
+      "Gleiche Zusagen wie beim Claude-Code-Plugin: ein Eintrag je Sitzung, keine Blockade, keine Secrets, Ausschluss von Projekten",
+      "Neuladen und Verzweigen erzeugen keinen doppelten Eintrag",
+      "Abhängigkeiten sind gepinnt, `npm audit` und Typprüfung laufen in der CI und sind an `ci-ok` angebunden",
+      "Tests mit einer echten, bereinigten Sitzungsdatei",
+      "Installation und Entfernen sind beschrieben und einmal vollständig durchgeführt"
+    ],
+    "nicht_enthalten": []
+  },
+  {
+    "key": "sync",
+    "titel": "Abgleich zwischen Mac und Server",
+    "rolle": "coder",
+    "blocker": [
+      "app",
+      "server"
+    ],
+    "ziel": "Deine Einträge sind auf jedem Mac und im Dashboard gleich. Ohne Netz arbeitest du normal weiter, der Abgleich holt später alles nach.",
+    "vertrag": [
+      "Abgleich in `QuickWinsCore`, genutzt von App und Befehl `quickwins sync`",
+      "Jede Seite schickt nur Änderungen seit dem letzten Abgleich",
+      "Bei gleichzeitiger Änderung gilt die neuere Fassung, die ältere bleibt als Konfliktkopie erhalten"
+    ],
+    "kriterien": [
+      "Ausgeschaltet, bis du einen Server einträgst. Vorher verlässt nichts den Mac",
+      "Zwei Macs und ein Server haben nach dem Abgleich denselben Stand, auch wenn beide offline geändert haben",
+      "Gelöschte Einträge tauchen nicht wieder auf",
+      "Ein Abbruch mitten im Abgleich verliert und verdoppelt nichts",
+      "Falsch gehende Uhren führen nicht zu Datenverlust. Die Reihenfolge vergibt der Server",
+      "Der Zugangsschlüssel liegt im Schlüsselbund von macOS",
+      "Die App zeigt letzten Abgleich, wartende Änderungen und Fehler",
+      "Verbindungen gehen nur über TLS"
+    ],
+    "nicht_enthalten": [
+      "Gemeinsame Tagebücher mehrerer Personen"
+    ]
+  },
+  {
+    "key": "dashboard",
+    "titel": "Dashboard: Tagebuch im Browser verwalten",
+    "rolle": "coder",
+    "blocker": [
+      "server",
+      "design"
+    ],
+    "ziel": "Du verwaltest dein Tagebuch von überall im Browser: Einträge, Geräte, Agenten und den Stand des Abgleichs.",
+    "vertrag": [
+      "Wird vom Server ausgeliefert, nutzt die vorhandene Schnittstelle und das gemeinsame Design"
+    ],
+    "kriterien": [
+      "Übersicht zeigt Einträge je Tag, Projekt und Quelle sowie offene Punkte",
+      "Einträge lassen sich suchen, filtern, anlegen, ändern und löschen",
+      "Geräte und Agenten zeigen ihren letzten Abgleich und lassen sich einzeln sperren",
+      "Neue Zugangsschlüssel werden genau einmal angezeigt",
+      "Einträge mit HTML oder Skript werden als Text gezeigt",
+      "Schutz gegen CSRF und eine strenge Content Security Policy sind getestet",
+      "Ein Browser-Test deckt Anmeldung, Suche, Ändern, Löschen und Sperren ab"
+    ],
+    "nicht_enthalten": [
+      "Einblick in Tagebücher anderer Personen, auch für den Betreiber nicht über das Dashboard"
+    ]
+  },
+  {
+    "key": "remote",
+    "titel": "ChatGPT und Claude im Browser anbinden",
+    "rolle": "coder",
+    "blocker": [
+      "schnittstellen",
+      "mcp",
+      "server"
+    ],
+    "ziel": "Du sagst in ChatGPT oder Claude „schreib das ins Tagebuch“, und der Eintrag landet in deinem Tagebuch auf dem Server.",
+    "vertrag": [
+      "Die vorhandenen MCP-Tools über Streamable HTTP",
+      "Anmeldung nach der aktuellen MCP-Spezifikation mit OAuth"
+    ],
+    "kriterien": [
+      "Verbindung mit ChatGPT und Claude ist je einmal echt durchgeführt und dokumentiert",
+      "Jeder Zugriff ist einer Person zugeordnet und einzeln widerrufbar",
+      "Tokens für andere Dienste werden abgelehnt",
+      "Tests belegen die Trennung der Personen auch über MCP",
+      "Die Dokumentation sagt klar, dass hier nichts automatisch am Sitzungsende geschrieben wird"
+    ],
+    "nicht_enthalten": [
+      "Automatische Einträge"
+    ]
+  },
+  {
+    "key": "k3s",
+    "titel": "Betrieb auf K3s mit Backup und Überwachung",
+    "rolle": "devops",
+    "blocker": [
+      "backup",
+      "server"
+    ],
+    "ziel": "Der Server läuft zuverlässig auf dem eigenen Cluster und lässt sich nach einem Ausfall wiederherstellen.",
+    "vertrag": [
+      "Kustomize-Manifeste unter `deploy/`",
+      "Genau eine Instanz, weil SQLite keine verteilten Schreiber verträgt"
+    ],
+    "kriterien": [
+      "Keine Secrets im Repo, benötigte Werte sind mit Platzhaltern beschrieben",
+      "TLS, Netzwerkregeln, Ressourcengrenzen und Zustandsprüfungen sind gesetzt",
+      "Tägliches Backup außerhalb des Clusters, mit Aufbewahrungsfrist",
+      "Wiederherstellung in eine leere Umgebung ist einmal durchgeführt und beschrieben",
+      "Aktualisieren und Zurückrollen sind beschrieben",
+      "Die Manifeste werden in der CI geprüft. Ausgerollt wird nur nach Freigabe durch Denis"
+    ],
+    "nicht_enthalten": [
+      "Einrichten des Clusters"
+    ]
+  },
+  {
+    "key": "release",
+    "titel": "Mac-App signieren und veröffentlichen",
+    "rolle": "denis",
+    "blocker": [
+      "lizenz",
+      "app"
+    ],
+    "ziel": "Andere können die Mac-App ohne Warnmeldung installieren.",
+    "vertrag": [
+      "Braucht ein kostenpflichtiges Apple-Entwicklerkonto. Für dich allein ist dieses Issue nicht nötig"
+    ],
+    "kriterien": [
+      "Entschieden, ob die App weitergegeben wird. Falls nein, wird das Issue geschlossen",
+      "App ist signiert und von Apple notarisiert",
+      "Zertifikate liegen nur in den GitHub-Secrets",
+      "Ein Release entsteht aus einem Tag und nach Freigabe"
+    ],
+    "nicht_enthalten": [
+      "App Store"
+    ]
+  },
+  {
+    "key": "handbuch",
+    "titel": "Handbuch für Installation, Nutzung und Betrieb",
+    "rolle": "coder",
+    "blocker": [
+      "app",
+      "sync",
+      "dashboard",
+      "codex",
+      "hermes",
+      "pi",
+      "remote",
+      "k3s"
+    ],
+    "ziel": "Jemand ohne Vorwissen richtet das Tagebuch allein mit der Dokumentation ein.",
+    "vertrag": [
+      "Unter `docs/handbuch/`: Installation, Mac-App, Dashboard, Abgleich, jedes Plugin, Server, Backup, Datenschutz, Fehlersuche"
+    ],
+    "kriterien": [
+      "Jeder Befehl ist auf einem frischen System ausgeführt worden",
+      "Es steht klar da, welche Daten den Rechner wann verlassen",
+      "Jede bekannte Fehlermeldung hat einen Lösungsweg",
+      "README, Architektur und Glossar stimmen mit dem Code überein"
+    ],
+    "nicht_enthalten": []
+  },
+  {
+    "key": "sicherheit",
+    "titel": "Sicherheitsprüfung über das ganze Projekt",
+    "rolle": "reviewer",
+    "blocker": [
+      "sync",
+      "dashboard",
+      "codex",
+      "hermes",
+      "pi",
+      "remote",
+      "k3s"
+    ],
+    "ziel": "Vor dem echten Einsatz sind die Schwachstellen bekannt und die schweren behoben.",
+    "vertrag": [
+      "Ergebnis ist `docs/sicherheit.md` mit Bedrohungsmodell und Funden",
+      "Jeder Fund wird ein eigenes Issue"
+    ],
+    "kriterien": [
+      "Geprüft sind Trennung der Personen, Anmeldung, Secret-Filter, Anweisungen in Transkripten, Abgleich, Dashboard, Plugins und Lieferkette",
+      "Jeder Fund nennt Ursache, Auswirkung, Nachweis und Lösung",
+      "Kritische und hohe Funde sind behoben und nachgeprüft"
+    ],
+    "nicht_enthalten": [
+      "Mittlere und niedrige Funde beheben"
+    ]
+  },
+  {
+    "key": "abnahme",
+    "titel": "Abnahme: eine Woche im Alltag",
+    "rolle": "denis",
+    "blocker": [
+      "handbuch",
+      "sicherheit"
+    ],
+    "ziel": "Du entscheidest nach echter Nutzung, ob Version 1 fertig ist.",
+    "vertrag": [],
+    "kriterien": [
+      "Eine Woche lang erzeugt jede beendete Sitzung mit Ergebnis genau einen richtigen Eintrag",
+      "Kein Secret steht im Tagebuch",
+      "Mac und Dashboard zeigen durchgehend denselben Stand",
+      "Kein Programm wurde durch das Tagebuch gebremst oder blockiert",
+      "Ein Backup wurde vollständig wiederhergestellt",
+      "Fehler sind als Issues erfasst"
+    ],
+    "nicht_enthalten": []
+  }
+]
