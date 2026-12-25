@@ -1,6 +1,6 @@
 # Design
 
-App und Dashboard sehen aus wie aus einem Guss: Weiß, Grau und ein Dunkelblau, feine Trennlinien, viel Ruhe. Es gibt keine Verläufe, keine Schatten, keine weiteren Farben und keinen Schmuck, auch Fehler stehen in der normalen Textfarbe.
+App und Dashboard sehen aus wie aus einem Guss: Weiß, Grau und ein Dunkelblau, feine Trennlinien, viel Ruhe. Es gibt keine Verläufe, keine Schatten, keine weiteren Farben und keinen Schmuck, auch Fehler stehen in der Farbe der Überschriften. Der Entwurf ist eigenständig, „Little Wins (Copy)“ wurde dafür nicht geöffnet.
 
 ## Wo was definiert ist
 
