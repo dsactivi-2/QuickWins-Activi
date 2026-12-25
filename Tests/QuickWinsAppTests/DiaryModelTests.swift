@@ -42,7 +42,7 @@ private func entry(
 }
 
 @Test func offenePunkteStehenEinzeln() {
-    let item = entry(openItems: "- Test ergänzen\n\n  * Doku lesen \r\nminus-1 prüfen\n")
+    let item = entry(openItems: "- Test ergänzen\n\n  * Doku lesen \r\nminus-1 prüfen\n- \n*")
     #expect(item.openLines == ["Test ergänzen", "Doku lesen", "minus-1 prüfen"])
     #expect(
         DiaryDay(date: date(24, 0), entries: [item, entry()]).counts == ["2 Einträge", "3 offen"])

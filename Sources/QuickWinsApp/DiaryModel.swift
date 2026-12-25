@@ -151,6 +151,7 @@ extension Entry {
         openItems.split(whereSeparator: \.isNewline)
             .map { line in
                 let text = String(line).trimmed
+                if text == "-" || text == "*" { return "" }
                 return text.hasPrefix("- ") || text.hasPrefix("* ")
                     ? String(text.dropFirst(2)).trimmed : text
             }
