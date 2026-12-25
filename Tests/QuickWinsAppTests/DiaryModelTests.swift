@@ -223,3 +223,13 @@ private func entry(
         #expect(model.days.flatMap(\.entries).map(\.summary) == ["Darf nicht verloren gehen"])
     }
 }
+
+@MainActor @Test func eintragGehoertZumTagDesBeginns() throws {
+    var stored: Entry?
+    let model = DiaryModel(load: { [] }, store: { stored = $0 })
+    let draft = EntryDraft(entry(date(24, 23, 58), source: .manual, summary: ""), isNew: true)
+    draft.summary = "Kurz vor Mitternacht begonnen"
+    model.save(draft, now: date(25, 0, 5))
+    #expect(stored?.createdAt == date(24, 23, 58))
+    #expect(stored?.updatedAt == date(25, 0, 5))
+}

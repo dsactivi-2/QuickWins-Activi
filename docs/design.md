@@ -32,6 +32,7 @@ App und Dashboard sind dasselbe Notizbuch: dunkler Deckel mit roten Ecken und Et
 | ⌘S, Esc | sichern, abbrechen. Esc leert auch die Suche |
 
 - Ein geänderter Entwurf geht nur nach der Rückfrage „Änderungen verwerfen?“ verloren. Solange das Formular offen ist, tun ⌘N, ⌘W, ⌘Q und der rote Knopf nichts. Leerzeichen am Rand zählen nicht als Änderung.
+- Ein Eintrag von Hand gehört zu dem Tag, an dem er angefangen wurde, nicht zu dem, an dem er gesichert wird (Entscheidung vom 25.12.2026).
 - Ist das Tagebuch nicht lesbar, entsteht kein neuer Eintrag. „Neuer Eintrag“ tut dann nichts.
 - Die Seite baut alle Einträge auf. Eine `LazyVStack` schätzt die Höhe nur und baut den Eintrag im Fokus ab, dann erreicht „Ende“ das Seitenende nicht. Mit 1000 Treffern dauert das 2 bis 4,4 s, mit 10.000 rund 37 s. Mit den echten Daten (#15) braucht es deshalb eine Obergrenze mit „Weitere anzeigen“, auch für Tage mit sehr vielen Einträgen, und eine kurze Verzögerung beim Tippen.
 
