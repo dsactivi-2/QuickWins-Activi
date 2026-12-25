@@ -36,3 +36,7 @@ Fertige Issues kommen als Pull Request. Du prüfst und mergst, danach folgt der 
 - [Design: Farben, Schriften, Abstände](docs/design.md)
 - [Prüfungen und Main-Schutz](docs/ci.md)
 - [Glossar](GLOSSARY.md)
+
+## Lizenz
+
+Der Code steht unter der [MIT-Lizenz](LICENSE). Die mitgelieferten Schriften stehen unter der SIL Open Font License 1.1, die Lizenztexte liegen in [App](Sources/QuickWinsApp/Fonts) und [Dashboard](Sources/QuickWinsServer/Dashboard/schriften) neben den Schriftdateien.
