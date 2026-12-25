@@ -271,6 +271,9 @@ func textUeberBearerBleibt(_ text: String) {
             redact("\(scheme)://nutzer:\(value)@host.example:5432/db?x=1")
                 == "\(scheme)://\(removed)@host.example:5432/db?x=1")
     }
+    #expect(
+        redact("https://x-access-token:\(value)@github.com/a b")
+            == "https://\(removed)@github.com/a b")
     #expect(redact("redis://:\(value)@host") == "redis://\(removed)@host")
     #expect(redact("db://u:a@\(value)@host/x") == "db://\(removed)@host/x")
     #expect(redact("db://u:a/\(value)@host/x") == "db://\(removed)@host/x")
@@ -348,6 +351,7 @@ func zuweisungenVerlierenNurDenWert(_ name: String) {
     #expect(redact("pass=\(a)") == "pass=\(removed)")
     #expect(redact("\(key)\\u003d\(a)") == "\(key)\\u003d\(removed)")
     #expect(redact("\(key)\\u003a\(a)") == "\(key)\\u003a\(removed)")
+    #expect(redact("\(key)\u{a0}: \(a)") == "\(key)\u{a0}: \(removed)")
     for space in ["\u{a0}", "\u{2028}"] {
         #expect(
             redact("\(key):\(space)\(a)\(space)Rest") == "\(key):\(space)\(removed)\(space)Rest")
@@ -400,6 +404,8 @@ func zuweisungenVerlierenNurDenWert(_ name: String) {
     "SORT_KEY: datum, PARTITION_KEY=tag, DB_PRIMARY_KEY=id",
     "primary_key: id, public_key=ssh, foreign_key: nutzer_id, cache_key=start",
     "sort_key=datum, partition_key: tag, unique_key: name, _key: 3, key=4",
+    // Bekannte Lücke: Ein Trennzeichen in der Klammer beendet die Suche nach dem Namen.
+    "password[a:b]=wert",
     "password_policy=strict", "token: undefined", "pass: 12, fail: 0",
     "password_file=/run/secrets/db",
     "password=",
@@ -441,6 +447,8 @@ func passwoerterInBefehlenVerschwinden(_ option: String) {
         redact("{\"c\":\"x \(option) \\\"\(a)\\\" y\"}")
             == "{\"c\":\"x \(option) \\\"\(removed)\\\" y\"}")
     #expect(redact("[\"\(option)\", \"\(a)\"]") == "[\"\(option)\", \"\(removed)\"]")
+    #expect(redact("['\(option)', '\(a)']") == "['\(option)', '\(removed)']")
+    #expect(redact("x \(option) \\\r\n  \(a)\r\ny") == "x \(option) \\\r\n  \(removed)\r\ny")
     #expect(redact("x \(option) \\\n  \(a)\ny") == "x \(option) \\\n  \(removed)\ny")
     #expect(redact("x \(option) \\\\\\n  \(a) y") == "x \(option) \\\\\\n  \(removed) y")
     #expect(redact("x \(option) : \(a)") == "x \(option) : \(removed)")
@@ -452,7 +460,9 @@ func passwoerterInBefehlenVerschwinden(_ option: String) {
     "docker login --password-stdin registry", "x --password-file pfad --token-type jwt",
     "psql --no-password datenbank", "gh auth login --with-token < datei",
     "gh auth status --show-token danach", "ansible-playbook --ask-become-pass seite.yml",
-    "x --password && y", "x --token | y",
+    "x --password && y", "x --token | y", "x --password ; y", "x --password ;y",
+    "$(x --password )y", "$(x --password ) y",
+    "x -token wert", "ein-passwort steht",
     "x --password \"\" y", "[\"--password\", \"--verbose\"]", "[\"--password\", help=\"Text\"]",
     "`--password`, `--token` und `--api-key`", "--tokenizer schnell --max-tokens 5",
     "--token string   Beschreibung", "Titel\n--------\npassword",
@@ -477,12 +487,26 @@ func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
         String(repeating: "pw=authorization:\u{1b}[0", count: count)
             + String(repeating: "u:a:\\/\\/", count: count) + "\u{1b}["
     }
-    let text = "Vorher\n" + chain(200) + "\nNachher"
+    let text = "Vorher\nAnfang " + chain(200) + " Ende\nNachher"
     #expect(redact(text) == "Vorher\n\(removed)\nNachher")
     var once = ""
     let time = ContinuousClock().measure { once = redact(chain(35_000)) }
     #expect(time < .seconds(2))
     #expect(redact(once) == once)
+}
+
+/// Viele Namen in einem Wert, danach eine lange Folge: Kein Name darf die Folge neu lesen.
+/// Klein und nacheinander, weil ein anderer Test den Speicher des ganzen Prozesses misst.
+@Test func vieleNamenVorLangerFolgeBleibenSchnell() {
+    for name in ["pw=", "pw: ", "a_KEY=", "PWD=/", "--token a", "bearer=", "authorization:"] {
+        for tail in ["?", " ", "a", "\"", "\\", "/", "=", "[", ";", "1"] {
+            let text =
+                String(repeating: name, count: 20_000 / name.utf8.count)
+                + String(repeating: tail, count: 20_000)
+            let time = ContinuousClock().measure { _ = redact(text) }
+            #expect(time < .seconds(1), "\(name) \(tail)")
+        }
+    }
 }
 
 /// Eine Rekursion je Glied bräuchte hier mehr Stapel, als ein Nebenthread hat.
@@ -496,6 +520,93 @@ func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
         thread.start()
     }
     #expect(isUnchanged)
+}
+
+/// Ein Wert ohne Anführungszeichen kann den nächsten Namen verschlucken. Dessen Wert muss trotzdem verschwinden.
+@Test(
+    .serialized,
+    arguments: [
+        "password: abc", "password=abc", "Token: abc", "--password abc",
+        "Authorization: Bearer abc",
+        "Authorization: Basic abc", "Bearer " + fake(20), "const secret = ", "let token = login",
+        "credentials: ", "password: abc,api_key: def", "password: abc\\nhost: x\\ntoken=def",
+    ])
+func verschluckteNamenSchuetzenIhrenWert(_ first: String) {
+    let secret = "GEHEIM" + "7x"
+    for joint in [
+        ",", ";", "&", "|", ".", "(", "{", "({", "[", ", ", "\\n", "\\r\\n", "\\t", "\\\\n",
+        "\\\\r\\\\n",
+        "\r\n", "\t", ",\\\"", ":", "=", "/", "\\u001b[0m",
+    ] {
+        for second in [
+            "api_key: ", "api_key:", "api_key=", "api_key= ", "\"apiKey\": \"", "apiKey: \"",
+            "password:\"zwei ", "password: 'zwei ", "\\\"token\\\": \\\"", "token\\u003a ",
+            "--token ",
+            "--token \"", "Authorization: Bearer ", "Authorization: Token ",
+            "password: abc,api_key: def\\ntoken: ",
+        ] {
+            for rest in ["", "\"}", "')", "\\nhost: x\"}", ",user: name"] {
+                let text = first + joint + second + secret + rest
+                let once = redact(text)
+                #expect(!once.contains(secret), "\(text.debugDescription) \(once.debugDescription)")
+                #expect(redact(once) == once, "\(text.debugDescription)")
+            }
+        }
+    }
+}
+
+@Test func verschluckteNamenLassenDenRestStehen() {
+    let a = fake(9)
+    for (text, expected) in [
+        ("password: abc,api_key: \(a) x", "password: \(removed) \(removed) x"),
+        (
+            "{\"stdout\":\"password: abc\\napi_key: \(a)\\nhost: x\"}",
+            "{\"stdout\":\"password: \(removed) \(removed) x\"}"
+        ),
+        ("const secret = {apiKey: \"\(a)\"}", "const secret = \(removed) \"\(removed)\"}"),
+        ("let token = login(password: \"\(a)\")", "let token = \(removed) \"\(removed)\")"),
+        ("credentials: {password: '\(a)'}", "credentials: \(removed) '\(removed)'}"),
+        // Im Wert eines geheimen Namens zählt auch ein harmloser Name.
+        ("secret = {value: \"\(a) \(a)\"} x", "secret = \(removed) \"\(removed)\"} x"),
+        ("password: abc,user: name x", "password: \(removed) name x"),
+        ("SECRET=\(a)= make test", "SECRET=\(removed) make test"),
+    ] {
+        #expect(redact(text) == expected)
+    }
+}
+
+/// `PRIMARY_KEY` ist in einer Datenbank harmlos, bei Azure steht dort ein Schlüssel.
+@Test(arguments: [
+    "primary", "public", "foreign", "cache", "sort", "partition", "unique", "composite", "range",
+    "row", "object", "index", "group", "publishable",
+])
+func harmloseNamenAufKeyBleibenNurMitHarmlosemWert(_ word: String) {
+    for name in ["\(word)_key", "\(word.uppercased())_KEY", "DB_\(word.uppercased())_KEY"] {
+        for value in ["id", "nutzer_2", "eine-ganz-normale-spalte", "'name'"] {
+            #expect(redact("\(name)=\(value) x") == "\(name)=\(value) x")
+        }
+        #expect(redact("\(name)=\(fake(86))== x") == "\(name)=\(removed) x")
+        #expect(redact("\(name): \"\(fake(16))\"") == "\(name): \"\(removed)\"")
+        #expect(redact("\(name): \(fake(15))") == "\(name): \(fake(15))")
+    }
+    #expect(redact("MY\(word.uppercased())_KEY=id") == "MY\(word.uppercased())_KEY=\(removed)")
+}
+
+@Test(arguments: [
+    "docker run -v $PWD:/app image", "docker run -v \"$PWD\":/app image", "-v ${PWD}:/app",
+    "cd /a && PWD=/a make", "pwd: /Users/a", "PWD: /home/name/projekt",
+    "HOME=/a;PWD=/b;SHELL=/bin/zsh", "PWD=/b;HOME=/a", "HOME=/a;PWD=/b",
+])
+func arbeitsordnerBleibt(_ text: String) {
+    #expect(redact(text) == text)
+}
+
+@Test(arguments: [
+    "UID=n;PWD=/", "Server=/tmp/s;PWD=/", "HOME=/a;UID=n;PWD=/", "a=1&PWD=/", "Pwd=/", "pwd=/",
+    "MYSQL_PWD=/", "MYSQL_PWD: /", "pwd: /", "Pwd: /Users/", "db$MYSQL_PWD:/",
+])
+func passwortMitSchraegstrichVerschwindet(_ start: String) {
+    #expect(!redact(start + fake(9) + ";x").contains(fake(9)))
 }
 
 /// Früher gab es hier Obergrenzen, ab denen der ganze Wert stehen blieb.
