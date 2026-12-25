@@ -11,10 +11,15 @@ let package = Package(
         .executable(name: "quickwins", targets: ["QuickWinsCLI"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.6.0")
+        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.6.0"),
+        .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.1"),
     ],
     targets: [
-        .target(name: "QuickWinsCore", swiftSettings: strict),
+        .target(
+            name: "QuickWinsCore",
+            dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            swiftSettings: strict
+        ),
         .executableTarget(
             name: "QuickWinsCLI",
             dependencies: [
@@ -25,7 +30,8 @@ let package = Package(
         ),
         .testTarget(
             name: "QuickWinsCoreTests",
-            dependencies: ["QuickWinsCore"],
+            dependencies: ["QuickWinsCore", .product(name: "GRDB", package: "GRDB.swift")],
+            resources: [.copy("Fixtures")],
             swiftSettings: strict
         ),
     ]

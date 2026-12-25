@@ -25,6 +25,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: SQLite für GRDB
+        run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev
       - name: Format und Stil
         run: swift format lint --strict --recursive Package.swift Sources Tests
       - name: Bauen und testen
