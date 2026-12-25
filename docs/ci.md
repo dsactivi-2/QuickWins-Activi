@@ -10,6 +10,8 @@
 | `workflows` | actionlint und zizmor: Fehler und Sicherheitslücken in Workflows |
 | `ci-ok` | besteht nur, wenn alle anderen bestehen |
 
+Die Tests laufen in der CI nacheinander (`swift test --no-parallel`), weil der Speichertest in `ClaudeCodeReaderTests` den Höchststand des ganzen Prozesses misst und parallel laufende Tests, etwa die SwiftUI-Ansichten, ihn verfälschen.
+
 Dependabot schlägt Aktualisierungen wöchentlich vor.
 
 ## Main-Schutz
