@@ -144,7 +144,7 @@ class DesignTests(unittest.TestCase):
                     self.assertGreaterEqual(value, 4.5)
 
     def test_schriften_und_lizenzen_liegen_bei(self):
-        for file in re.findall(r'url\("([^"]+)"\)', CSS):
+        for file in re.findall(r"""url\(\s*["']?([^"')\s]+)""", CSS):
             self.assertTrue((DASHBOARD / file).is_file(), file)
         for folder in (DASHBOARD / "schriften", ROOT / "Sources/QuickWinsApp/Fonts"):
             for font in ("AtkinsonHyperlegibleNext", "PlaywriteDEGrund"):
@@ -174,7 +174,8 @@ class DesignTests(unittest.TestCase):
                 fields = {field["id"] for field in page.all("input") + page.all("select")}
                 self.assertEqual(labels, fields)
                 for _, attrs in page.tags:
-                    self.assertIn(attrs.get("aria-labelledby", ids[0]), ids)
+                    names = attrs.get("aria-labelledby", ids[0]).split(" ")
+                    self.assertLessEqual(set(names), set(ids))
                     # Eine strenge Content Security Policy sperrt Stil und Skript im HTML.
                     self.assertFalse([name for name in attrs if name == "style" or name[:2] == "on"])
                 self.assertFalse(page.all("script") + page.all("style"))
