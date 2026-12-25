@@ -36,13 +36,14 @@ Der Umweg über einen Auftrag ist nötig, weil Claude Code einem Hook aus einem 
 
 ## Transkripte lesen
 
-Je Programm gibt es eine Umsetzung von `TranscriptReader`. Sie liefert eine `Session` und daneben die Zahl der übersprungenen Zeilen. Gelesen wird zeilenweise. Zeilen über 16 MiB werden verworfen und mitgezählt.
+Je Programm gibt es eine Umsetzung von `TranscriptReader`. Sie liefert eine `Session` und daneben die Zahl der übersprungenen Zeilen. Gelesen wird zeilenweise. Zeilen über 16 MiB werden verworfen und mitgezählt. Ab etwa 4 MB je Zeile kann der Speicherbedarf unter macOS fast mit der Dateigröße wachsen, weil das System freigegebenen Speicher zurückhält. Echte Zeilen lagen bei höchstens 1,5 MB.
 
 `ClaudeCodeReader` übernimmt nur Text, den der Nutzer an den Assistenten schreibt, und dessen Antworten:
 
 - **Mit dabei:** Nachrichten, die während der Arbeit eintreffen, und eigene Befehle wie `/pruefen nur die Einheiten`.
 - **Nicht dabei:** Tool-Ausgaben, Gedanken, Systemtexte, Zusammenfassungen von Claude Code, Unteragenten, eingebaute Befehle wie `/model` und Shell-Befehle mit `!`.
-- **Projekt:** Name des Ordners, in dem die Sitzung begann. Bei einem Git-Worktree zählt der Ordner des Hauptrepos.
+- **Systemblöcke** wie `<system-reminder>` verschwinden am Anfang einer Nachricht und am Ende, wenn sie dort auf einer eigenen Zeile beginnen. Im Text zitierte Tags bleiben.
+- **Projekt:** Name des Ordners, in dem die Sitzung begann. In einem Git-Worktree, auch in dessen Unterordnern, zählt der Ordner des Hauptrepos.
 - **Neue Zeilentypen:** Das Format ist intern und kann sich mit jeder Version ändern. Unbekannte Typen zählen als übersprungen. Steigt die Zahl nach einem Update, muss der Leser angepasst werden.
 
 ## Abgleich

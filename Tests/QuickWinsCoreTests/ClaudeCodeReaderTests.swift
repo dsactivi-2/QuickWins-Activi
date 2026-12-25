@@ -24,6 +24,12 @@ private func userLine(_ text: String, cwd: String = "/w/demo") -> String {
         + #""message":{"role":"user","content":"\#(text)"}}"#
 }
 
+/// Text der einzigen Nutzernachricht oder `nil`, wenn nichts übrig bleibt.
+private func userText(_ text: String) throws -> String? {
+    let line = userLine(text.replacingOccurrences(of: "\n", with: "\\n"))
+    return try read(line).session.messages.first?.text
+}
+
 private func project(cwd: String) throws -> String {
     try read(userLine("Hallo", cwd: cwd)).session.project
 }
@@ -51,40 +57,90 @@ private func project(cwd: String) throws -> String {
     #expect(result.skippedLines == 0)
 }
 
-@Test func systemtextVorDerNachrichtWirdEntfernt() throws {
+@Test(arguments: [
+    "system-reminder", "system-update", "task-notification", "conversation-checkpoint",
+    "local-command-caveat", "local-command-stdout", "local-command-stderr", "bash-input",
+    "bash-stdout", "bash-stderr", "background-result", "beispiel-host-image-references",
+])
+func systembloeckeVerschwindenAmRand(tag: String) throws {
+    let block = "<\(tag)>\nintern\n</\(tag)>"
+    let nested = "<\(tag) art='x'>a\n\(block)\nb</\(tag)>"
+    for system in [block, nested, block + block, "<\(tag)>nennt <\(tag)> im Text</\(tag)>"] {
+        #expect(try userText(system) == nil)
+        #expect(try userText("\(system)\nFrage") == "Frage")
+        #expect(try userText("Frage\n\(system)") == "Frage")
+        #expect(try userText("\(system)\nFrage\n\n\(system)\n") == "Frage")
+    }
+    #expect(try userText("<\(tag)>ohne Ende") == nil)
+}
+
+@Test(arguments: [
+    "Was bedeutet <system-reminder>?",
+    "Im Text steht <system-reminder>x</system-reminder>",
+    "Erst\n<system-reminder>x</system-reminder>\ndann mehr",
+    "Offen\n<system-reminder> bleibt",
+    "<b>fett</b>",
+])
+func zitierteTagsBleibenErhalten(text: String) throws {
+    #expect(try userText(text) == text)
+}
+
+@Test func alleTextbloeckeUndNurTextbloecke() throws {
+    let content =
+        #"[{"type":"text","text":"eins"},{"type":"neu","text":"intern"},"#
+        + #"{"type":"text","text":"zwei"}]"#
+    for role in ["user", "assistant"] {
+        let result = try read(
+            #"{"type":"\#(role)","message":{"role":"\#(role)","content":\#(content)}}"#)
+        #expect(result.session.messages.map(\.text) == ["eins\nzwei"], "\(role)")
+    }
+}
+
+@Test(arguments: [
+    (#""commandMode":"prompt""#, true),
+    (#""commandMode":"prompt","origin":{"kind":"human"}"#, true),
+    (#""commandMode":"prompt","origin":{"kind":"peer"}"#, false),
+    (#""commandMode":"prompt","isMeta":true"#, false),
+    (#""commandMode":"task-notification""#, false),
+])
+func wartendeNachrichtNurVomNutzer(fields: String, isFromUser: Bool) throws {
     let result = try read(
-        [
-            userLine("<system-reminder>intern</system-reminder>\\nEchte Frage"),
-            userLine("<bash-input>ls</bash-input>"),
-            userLine("<bash-stdout>a</bash-stdout><bash-stderr></bash-stderr>"),
-            userLine("<background-result kind='x'>Ausgabe</background-result>"),
-            userLine("<system-reminder>ohne Ende"),
-            userLine("Was bedeutet <system-reminder>?"),
-        ].joined(separator: "\n"))
-    #expect(
-        result.session.messages.map(\.text) == ["Echte Frage", "Was bedeutet <system-reminder>?"])
+        #"{"type":"attachment","attachment":{"type":"queued_command","prompt":"Text",\#(fields)}}"#)
+    #expect(result.session.messages.count == (isFromUser ? 1 : 0))
+    #expect(result.skippedLines == 0)
+}
+
+@Test func nutzerzeileAndererHerkunftZaehltNicht() throws {
+    let result = try read(
+        #"{"type":"user","origin":{"kind":"plugin"},"message":{"role":"user","content":"Text"}}"#)
+    #expect(result.session.messages.isEmpty)
+    #expect(result.skippedLines == 0)
 }
 
 @Test func projektnameAusArbeitsordnerUndWorktree() throws {
     #expect(try project(cwd: "/w/demo") == "demo")
     #expect(try project(cwd: "/w/demo/.claude/worktrees/issue-1") == "demo")
     #expect(try project(cwd: "/w/demo/.claude/worktrees/a/.claude/worktrees/b") == "demo")
+    #expect(try project(cwd: "/w/demo/.claude/worktrees/a/Sources/Kern") == "demo")
+    #expect(try project(cwd: "/w/demo/Sources") == "Sources")
+    #expect(try project(cwd: "") == "")
 
     // Von Hand angelegte Worktrees verweisen über eine Datei `.git` auf das Repo.
     let links = [
         ("/w/demo/.git/worktrees/x", "demo"),
         ("../demo/.git/worktrees/x", "demo"),
         ("/w/demo.git/worktrees/x", "demo"),
-        ("../.git/modules/modul", "ordner"),
+        ("/w/my.app-bare/worktrees/x", "my.app-bare"),
+        ("../.git/modules/modul", nil),
     ]
-    for (gitdir, expected) in links {
-        let name = try withFolder { folder in
+    for (gitdir, repo) in links {
+        try withFolder { folder in
             let tree = folder.appending(path: "ordner")
             try FileManager.default.createDirectory(at: tree, withIntermediateDirectories: true)
             try Data("gitdir: \(gitdir)\n".utf8).write(to: tree.appending(path: ".git"))
-            return try project(cwd: tree.path)
+            #expect(try project(cwd: tree.path) == repo ?? "ordner", "\(gitdir)")
+            #expect(try project(cwd: tree.path + "/a/b") == repo ?? "b", "\(gitdir)")
         }
-        #expect(name == expected, "\(gitdir)")
     }
 }
 

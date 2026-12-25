@@ -27,3 +27,4 @@
 {"parentUuid":"00000000-0000-4000-8000-000000000023","isSidechain":false,"type":"assistant","message":{"model":"claude-beispiel","id":"msg_beispiel","type":"message","role":"assistant","content":[{"type":"text","text":"Vorhersage und Wind sind drin, alle Tests grün."}]},"uuid":"00000000-0000-4000-8000-000000000024","timestamp":"2026-01-02T03:24:00.500Z","userType":"external","entrypoint":"cli","cwd":"/Users/beispiel/Projekte/wetter-app/Sources","sessionId":"11111111-2222-4333-8444-555555555555","version":"2.1.358","gitBranch":"main"}
 {"type":"ai-title","aiTitle":"SYSTEMTEXT Titel","sessionId":"11111111-2222-4333-8444-555555555555"}
 {"type":"last-prompt","lastPrompt":"SYSTEMTEXT","sessionId":"11111111-2222-4333-8444-555555555555"}
+{"type":"pr-link","prNumber":1,"prRepository":"beispiel/wetter-app","prUrl":"https://example.com/pull/1","timestamp":"2026-01-02T09:00:00.500Z","sessionId":"11111111-2222-4333-8444-555555555555"}

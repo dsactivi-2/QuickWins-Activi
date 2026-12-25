@@ -28,7 +28,7 @@ public struct ClaudeCodeReader: TranscriptReader {
             }
             id = id ?? line.sessionId
             // Der erste Ordner zählt: Ein `cd` während der Sitzung ändert das Projekt nicht.
-            folder = folder ?? line.cwd
+            if folder == nil, line.cwd != "" { folder = line.cwd }
             endedAt = line.date ?? endedAt
             if let message = line.message { messages.append(message) }
         }
@@ -50,26 +50,32 @@ public struct ClaudeCodeReader: TranscriptReader {
     }
 }
 
-/// Name des Arbeitsordners. Bei einem Git-Worktree zählt der Ordner des Hauptrepos.
+/// Name des Arbeitsordners. In einem Git-Worktree zählt immer der Ordner des Hauptrepos.
 private func projectName(_ folder: URL) -> String {
     // Von Claude Code angelegt. Der Pfad genügt, denn der Worktree ist oft schon gelöscht.
-    let parent = folder.deletingLastPathComponent()
-    if parent.path.hasSuffix("/.claude/worktrees") {
-        return projectName(parent.deletingLastPathComponent().deletingLastPathComponent())
+    if let range = folder.path.range(of: "/.claude/worktrees/") {
+        let repo = String(folder.path[..<range.lowerBound])
+        return projectName(URL(fileURLWithPath: repo, isDirectory: true))
     }
     // Von Hand angelegt: `.git` ist eine Datei mit „gitdir: <repo>/.git/worktrees/<name>“.
+    var root = folder
+    while root.path != "/",
+        !FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path)
+    {
+        root.deleteLastPathComponent()
+    }
     let marker = "gitdir: "
-    if let link = try? String(contentsOf: folder.appendingPathComponent(".git"), encoding: .utf8),
+    if let link = try? String(contentsOf: root.appendingPathComponent(".git"), encoding: .utf8),
         link.hasPrefix(marker)
     {
         let path = link.dropFirst(marker.count).trimmingCharacters(in: .whitespacesAndNewlines)
-        let worktrees = URL(fileURLWithPath: path, relativeTo: folder).standardizedFileURL
+        let worktrees = URL(fileURLWithPath: path, relativeTo: root).standardizedFileURL
             .deletingLastPathComponent()
         if worktrees.lastPathComponent == "worktrees" {
             let repo = worktrees.deletingLastPathComponent()
-            return repo.lastPathComponent.hasPrefix(".")
-                ? repo.deletingLastPathComponent().lastPathComponent
-                : repo.deletingPathExtension().lastPathComponent
+            let name = repo.lastPathComponent
+            if name.hasPrefix(".") { return repo.deletingLastPathComponent().lastPathComponent }
+            return name.hasSuffix(".git") ? String(name.dropLast(4)) : name
         }
     }
     return folder.lastPathComponent
@@ -81,7 +87,7 @@ private let metadataTypes: Set<String> = [
     "api-request-route", "api-request-shape", "atis-latch", "bridge-session", "call-started",
     "cost-state", "custom-title", "data-flow-incomplete", "data-flow-records", "derived-from",
     "file-history-delta", "file-history-snapshot", "last-prompt", "mode", "permission-mode",
-    "queue-operation", "session-owner", "system", "tools-used",
+    "pr-link", "queue-operation", "session-owner", "system", "tools-used",
 ]
 
 private struct Line: Decodable {
@@ -193,26 +199,66 @@ private struct Attachment: Decodable {
 }
 
 /// Blöcke, die Claude Code oder das aufrufende Programm in Nutzernachrichten schreibt.
+/// Jeder Eintrag ist ein regulärer Ausdruck. Host-Programme stellen ihren Namen voran.
 private let systemTags = [
     "system-reminder", "system-update", "task-notification", "conversation-checkpoint",
     "local-command-caveat", "local-command-stdout", "local-command-stderr",
     "bash-input", "bash-stdout", "bash-stderr", "background-result",
-]
+    "[a-z]+-host-image-references",
+].joined(separator: "|")
 
 private func userMessage(_ content: Content) -> Session.Message? {
     let text = content.texts.compactMap(userText).joined(separator: "\n")
     return text.isEmpty ? nil : .init(role: .user, text: text)
 }
 
+/// Entfernt Systemblöcke am Anfang und am Ende. Im Text zitierte Tags bleiben stehen.
+private func withoutSystemBlocks(_ raw: String) -> String {
+    var text = withoutLeadingBlocks(raw)
+    if !ranges("^<(\(systemTags))[ >]", in: text).isEmpty { return "" }  // Block ohne Ende
+    // Am Ende muss ein Block auf einer eigenen Zeile beginnen, sonst ist er ein Zitat.
+    while let start = ranges("\n<(\(systemTags))[ >]", in: text).last(where: {
+        withoutLeadingBlocks(String(text[$0.lowerBound...])).isEmpty
+    }) {
+        text = text[..<start.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    return text
+}
+
+private func withoutLeadingBlocks(_ raw: String) -> String {
+    var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    while let open = ranges("^<(\(systemTags))[ >]", in: text).first,
+        let end = blockEnd(tag: text[open].dropFirst().dropLast(), in: text)
+    {
+        text = text[end...].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    return text
+}
+
+/// Ende des Blocks, mit dem `text` beginnt. Er kann gleiche Tags enthalten. Geht deren Zahl
+/// nicht auf, gilt das erste Ende-Tag, damit kein Nutzertext verloren geht.
+private func blockEnd(tag: Substring, in text: String) -> String.Index? {
+    var depth = 0
+    var firstEnd: String.Index?
+    for range in ranges("</?\(tag)[ >]", in: text) {
+        if text[range].hasPrefix("</") {
+            depth -= 1
+            firstEnd = firstEnd ?? range.upperBound
+            if depth == 0 { return range.upperBound }
+        } else {
+            depth += 1
+        }
+    }
+    return firstEnd
+}
+
+private func ranges(_ pattern: String, in text: String) -> [Range<String.Index>] {
+    (try? Regex(pattern)).map { text.ranges(of: $0) } ?? []
+}
+
 /// Text ohne Systemanteile oder `nil`, wenn nichts vom Nutzer übrig bleibt.
 private func userText(_ raw: String) -> String? {
-    var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    while let tag = systemTags.first(where: {
-        text.hasPrefix("<\($0)>") || text.hasPrefix("<\($0) ")
-    }) {
-        guard let end = text.range(of: "</\(tag)>") else { return nil }
-        text = text[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    let text = withoutSystemBlocks(raw)
     // Eingebaute Befehle wie `/model` beginnen mit `command-name`,
     // Befehle an den Assistenten mit `command-message`.
     if text.hasPrefix("<command-name>") { return nil }
