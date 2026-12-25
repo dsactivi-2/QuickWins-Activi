@@ -372,6 +372,8 @@ private func statusChange(_ file: URL) throws -> [Int] {
     "CREATE TABLE fremd (x); PRAGMA user_version = 7",
     "CREATE TABLE fremd (x); PRAGMA application_id = 1364674894",
     "CREATE TABLE fremd (x); PRAGMA application_id = 1364674894; PRAGMA user_version = 1",
+    "CREATE TABLE entry (x); PRAGMA application_id = 1364674894",
+    "CREATE VIEW entry AS SELECT 1; PRAGMA application_id = 1364674894; PRAGMA user_version = 1",
     "PRAGMA user_version = 1",
     "PRAGMA application_id = 1",
 ])
