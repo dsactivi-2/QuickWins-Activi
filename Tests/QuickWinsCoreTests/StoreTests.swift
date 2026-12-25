@@ -202,14 +202,54 @@ private func writeInChildProcess(_ name: String, waitingFor other: String, folde
 @Test func vorhandeneDateiWirdBeimOeffnenAuf0600Beschraenkt() throws {
     let diary = TemporaryDiary()
     try diary.open().upsert(entry("vorher"))
-    try FileManager.default.setAttributes(
-        [.posixPermissions: 0o644], ofItemAtPath: diary.file.path)
+    try makeReadableForOthers(diary.file)
     #expect(try permissions(diary.file.path) == 0o644)
 
     let store = try diary.open()
     #expect(try permissions(diary.file.path) == 0o600)
     try store.upsert(entry("nachher", session: "s"))
     #expect(try permissions(diary.file.path) == 0o600)
+}
+
+@Test func vorhandeneNebendateienWerdenAuf0600Beschraenkt() throws {
+    let diary = TemporaryDiary()
+    try diary.open().upsert(entry())
+    try DatabaseQueue(path: diary.file.path).writeWithoutTransaction {
+        try $0.execute(sql: "PRAGMA journal_mode = WAL")
+    }
+    try makeReadableForOthers(diary.file)
+    let link = diary.folder.appending(path: "link.sqlite")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: diary.file)
+
+    let store = try Store(url: link)
+    for suffix in ["", "-wal", "-shm"] {
+        #expect(try permissions(diary.file.path + suffix) == 0o600)
+    }
+    #expect(try store.list().count == 1)
+}
+
+@Test func passendeRechteWerdenNichtNeuGesetzt() throws {
+    let diary = TemporaryDiary()
+    try diary.open().upsert(entry())
+    let before = try statusChange(diary.file)
+    usleep(50_000)
+    _ = try diary.open()
+    // chmod ändert diese Zeit auch dann, wenn die Rechte gleich bleiben.
+    #expect(try statusChange(diary.file) == before)
+}
+
+private func makeReadableForOthers(_ file: URL) throws {
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+}
+
+private func statusChange(_ file: URL) throws -> [Int] {
+    var info = stat()
+    try #require(stat(file.path, &info) == 0)
+    #if canImport(Darwin)
+        return [info.st_ctimespec.tv_sec, info.st_ctimespec.tv_nsec]
+    #else
+        return [info.st_ctim.tv_sec, info.st_ctim.tv_nsec]
+    #endif
 }
 
 @Test func neuereSchemaversionWirdUnveraendertAbgelehnt() throws {
@@ -219,11 +259,13 @@ private func writeInChildProcess(_ name: String, waitingFor other: String, folde
         #expect(try Int.fetchOne($0, sql: "PRAGMA user_version") == 1)
         try $0.execute(sql: "PRAGMA user_version = 2")
     }
+    try makeReadableForOthers(diary.file)
     let before = try Data(contentsOf: diary.file)
 
     let error = #expect(throws: StoreError.newerSchema(2)) { try diary.open() }
     #expect(error?.localizedDescription.contains("neueren Version") == true)
     #expect(try Data(contentsOf: diary.file) == before)
+    #expect(try permissions(diary.file.path) == 0o644)
 }
 
 @Test func symlinkOhneZielWirdAbgelehnt() throws {
@@ -248,18 +290,22 @@ private func writeInChildProcess(_ name: String, waitingFor other: String, folde
     try DatabaseQueue(path: diary.file.path).write {
         try $0.execute(sql: "CREATE TABLE fremd (x); INSERT INTO fremd VALUES (1)")
     }
+    try makeReadableForOthers(diary.file)
     let before = try Data(contentsOf: diary.file)
 
     let error = #expect(throws: StoreError.foreignDatabase(diary.file.path)) { try diary.open() }
     #expect(error?.localizedDescription.contains("kein Tagebuch") == true)
     #expect(try Data(contentsOf: diary.file) == before)
+    #expect(try permissions(diary.file.path) == 0o644)
 }
 
 @Test func leereDateiWirdZumTagebuch() throws {
     let diary = TemporaryDiary()
     try FileManager.default.createDirectory(at: diary.folder, withIntermediateDirectories: true)
     try Data().write(to: diary.file)
+    try makeReadableForOthers(diary.file)
     let store = try diary.open()
+    #expect(try permissions(diary.file.path) == 0o600)
     try store.upsert(entry())
     #expect(try store.list().count == 1)
 }

@@ -43,17 +43,11 @@ public struct Store: Sendable {
         let descriptor = open(url.path, O_CREAT | O_EXCL | O_RDWR, 0o600)
         if descriptor >= 0 {
             close(descriptor)
-        } else if errno == EEXIST {
-            if !FileManager.default.fileExists(atPath: url.path) {
-                // Symlink ohne Ziel: SQLite würde das Ziel für andere lesbar anlegen.
-                throw StoreError.missingLinkTarget(url.path)
-            }
-            // Auch eine vorhandene Datei darf neue Einträge nicht für andere Benutzer freigeben.
-            if chmod(url.path, 0o600) != 0 {
-                throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
-            }
-        } else {
+        } else if errno != EEXIST {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+        } else if !FileManager.default.fileExists(atPath: url.path) {
+            // Symlink ohne Ziel: SQLite würde das Ziel für andere lesbar anlegen.
+            throw StoreError.missingLinkTarget(url.path)
         }
 
         var configuration = Configuration()
@@ -144,8 +138,8 @@ public struct Store: Sendable {
         let entries = try database.read { try request.fetchAll($0) }.map(\.entry)
 
         guard let text, !text.isEmpty else { return entries }
-        // Bewusst in Erinnerung statt mit LIKE: LIKE kennt Groß- und Kleinschreibung nur für
-        // ASCII, "Öffnen" fände "öffnen" nicht. Bei spürbar langsamer Suche auf FTS5 umstellen.
+        // LIKE kennt Groß- und Kleinschreibung nur für ASCII, "Öffnen" fände "öffnen" nicht.
+        // shortcut: liest alle passenden Zeilen, bei spürbar langsamer Suche auf FTS5 umstellen
         return entries.filter { entry in
             [entry.summary, entry.openItems].contains {
                 $0.range(of: text, options: .caseInsensitive) != nil
@@ -187,10 +181,14 @@ public struct Store: Sendable {
     private static func migrate(_ db: Database, path: String) throws {
         let version = try Int.fetchOne(db, sql: "PRAGMA user_version")!
         guard version <= schemaVersion else { throw StoreError.newerSchema(version) }
-        guard version < schemaVersion else { return }
-        guard try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sqlite_master") == 0 else {
+        if version < schemaVersion,
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sqlite_master") != 0
+        {
             throw StoreError.foreignDatabase(path)
         }
+        // Erst hier: Abgelehnte Dateien behalten ihre Rechte, geschrieben ist noch nichts.
+        try restrictPermissions(path)
+        guard version < schemaVersion else { return }
         try db.execute(
             sql: """
                 CREATE TABLE entry (
@@ -209,6 +207,21 @@ public struct Store: Sendable {
                 );
                 PRAGMA user_version = \(schemaVersion);
                 """)
+    }
+}
+
+/// Beschränkt Datei und schon vorhandene Nebendateien auf den eigenen Benutzer, ohne sie zu öffnen.
+private func restrictPermissions(_ path: String) throws {
+    // SQLite legt Nebendateien neben dem Ziel eines Symlinks an.
+    let file = URL(filePath: path).resolvingSymlinksInPath().path
+    for name in [file, file + "-journal", file + "-wal", file + "-shm"] {
+        var info = stat()
+        if stat(name, &info) != 0 {
+            if errno == ENOENT, name != file { continue }
+        } else if info.st_mode & 0o7777 == 0o600 || chmod(name, 0o600) == 0 {
+            continue
+        }
+        throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: name])
     }
 }
 
