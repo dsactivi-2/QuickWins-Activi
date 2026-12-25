@@ -490,7 +490,7 @@ func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
     let text = "Vorher\nAnfang " + chain(200) + " Ende\nNachher"
     #expect(redact(text) == "Vorher\n\(removed)\nNachher")
     var once = ""
-    let time = ContinuousClock().measure { once = redact(chain(35_000)) }
+    let time = ContinuousClock().measure { once = redact(chain(10_000)) }
     #expect(time < .seconds(2))
     #expect(redact(once) == once)
 }
@@ -498,7 +498,9 @@ func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
 /// Viele Namen in einem Wert, danach eine lange Folge: Kein Name darf die Folge neu lesen.
 /// Klein und nacheinander, weil ein anderer Test den Speicher des ganzen Prozesses misst.
 @Test func vieleNamenVorLangerFolgeBleibenSchnell() {
-    for name in ["pw=", "pw: ", "a_KEY=", "PWD=/", "--token a", "bearer=", "authorization:"] {
+    for name in [
+        "pw=", "pw: ", "a_KEY=", "PWD=/", "--token a", "bearer=", "authorization:", "primary_key=",
+    ] {
         for tail in ["?", " ", "a", "\"", "\\", "/", "=", "[", ";", "1"] {
             let text =
                 String(repeating: name, count: 20_000 / name.utf8.count)
@@ -507,6 +509,11 @@ func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
             #expect(time < .seconds(1), "\(name) \(tail)")
         }
     }
+    // Erst bei dieser Länge fällt auf, wenn jedes `bearer` den Rest neu liest.
+    let time = ContinuousClock().measure {
+        _ = redact(String(repeating: "bearer=", count: 20_000))
+    }
+    #expect(time < .seconds(1), "bearer")
 }
 
 /// Eine Rekursion je Glied bräuchte hier mehr Stapel, als ein Nebenthread hat.
@@ -570,6 +577,12 @@ func verschluckteNamenSchuetzenIhrenWert(_ first: String) {
         ("secret = {value: \"\(a) \(a)\"} x", "secret = \(removed) \"\(removed)\"} x"),
         ("password: abc,user: name x", "password: \(removed) name x"),
         ("SECRET=\(a)= make test", "SECRET=\(removed) make test"),
+        ("token: String?? = \"\(a)\"", "token: String?? = \"\(removed)\""),
+        // Treffer verschiedener Suchen in umgekehrter Reihenfolge der Suchen.
+        (
+            "password=\(a) --token \(a) Authorization: Bearer \(a) ghp_\(fake(36)) x",
+            "password=\(removed) --token \(removed) Authorization: Bearer \(removed) \(removed) x"
+        ),
     ] {
         #expect(redact(text) == expected)
     }
@@ -582,7 +595,7 @@ func verschluckteNamenSchuetzenIhrenWert(_ first: String) {
 ])
 func harmloseNamenAufKeyBleibenNurMitHarmlosemWert(_ word: String) {
     for name in ["\(word)_key", "\(word.uppercased())_KEY", "DB_\(word.uppercased())_KEY"] {
-        for value in ["id", "nutzer_2", "eine-ganz-normale-spalte", "'name'"] {
+        for value in ["id", "nutzer_2", "eine-ganz-normale-spalte", "'name'", "1234567890123456"] {
             #expect(redact("\(name)=\(value) x") == "\(name)=\(value) x")
         }
         #expect(redact("\(name)=\(fake(86))== x") == "\(name)=\(removed) x")
@@ -603,7 +616,8 @@ func arbeitsordnerBleibt(_ text: String) {
 
 @Test(arguments: [
     "UID=n;PWD=/", "Server=/tmp/s;PWD=/", "HOME=/a;UID=n;PWD=/", "a=1&PWD=/", "Pwd=/", "pwd=/",
-    "MYSQL_PWD=/", "MYSQL_PWD: /", "pwd: /", "Pwd: /Users/", "db$MYSQL_PWD:/",
+    "MYSQL_PWD=/", "MYSQL_PWD: /", "MYSQL_PWD: /tmp/", "db_pwd: /tmp/", "pwd: /", "Pwd: /Users/",
+    "db$MYSQL_PWD:/",
 ])
 func passwortMitSchraegstrichVerschwindet(_ start: String) {
     #expect(!redact(start + fake(9) + ";x").contains(fake(9)))

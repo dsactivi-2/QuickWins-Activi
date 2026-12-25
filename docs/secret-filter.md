@@ -37,6 +37,9 @@ Die Formate stammen aus den Regeln von Gitleaks v8.30.1 und den Seiten der Anbie
 - Zuweisungen mit Text zwischen Name und Doppelpunkt: `Passwort (neu): …`, `Passwort für die DB: …`
 - Werte nach einem Schalter ohne Anführungszeichen, die mit `-` beginnen, sie gelten als nächster Schalter
 - Name und Wert als zwei Argumente: `getenv("API_KEY", "…")`, `define('DB_PASSWORD', '…')`, `gh secret set NAME --body …`, `aws configure set aws_secret_access_key …`
+- Aufrufe, Listen und zusammengesetzte Werte: `Token("…")`, `let token: [String] = ["…"]`, `secret = {a: 1, value: "…"}`, `{"password":{"value":"…"}}`, der zweite Teil von `password = "a" + "…"`
+- ein geheimer Name in einem Wert, der selbst in den gleichen Anführungszeichen steht: `export TOKEN="$(PGPASSWORD="…" psql)"`, `DB_PASSWORD="${DB_PASSWORD:-"…"}"`. Ebenso, wenn ein schließendes Anführungszeichen fehlt: `password="abc, token="…"`
+- `"primaryKey": "…"` und `"secondaryKey": "…"`, auch mit langem Wert
 - Schalter und Wert in getrennten Zeilen, auch in mehrzeiligen Listen (`["--token",` und `"…"]` darunter) und YAML-Listen (`- --password` und `- …`), dazu Listen ohne Anführungszeichen: `[--password, …]`
 - Namen mit einem Doppelpunkt oder Gleichheitszeichen in der Klammer: `password[a:b]=…`
 - kurze Werte und Werte ohne Ziffern oder ohne Buchstaben nach den Ausnahmen bei `_KEY`
@@ -50,7 +53,7 @@ Die Formate stammen aus den Regeln von Gitleaks v8.30.1 und den Seiten der Anbie
 - Schlüssel anderer Anbieter ohne Zuweisung, z. B. GitLab (`glpat-`), npm (`npm_`) oder Hugging Face (`hf_`)
 - `Authorization` mit anderem Schema und kurzem Wert, `Digest`, AWS-Signaturen, Cookies
 - `Bearer` in der Zeile vor dem Wert, `Bearer%20…`
-- ein Passwort nach `PWD=`, das mit `/` oder `~/` beginnt, wenn davor oder dahinter nichts auf eine Verbindungszeichenfolge (`UID=…;PWD=…`) hinweist, nach `$PWD:` mit `/` oder `~` am Anfang, und nach `pwd:` oder `PWD:`, wenn es wie ein üblicher Ordner beginnt (`/Users/`, `/home/`, `/tmp`, …). Dort steht in der Shell der Arbeitsordner. `Pwd=/…`, `pwd=/…` und `MYSQL_PWD=/…` verschwinden
+- ein Passwort nach `PWD=`, das mit `/` oder `~/` beginnt, wenn unmittelbar davor oder dahinter nichts auf eine Verbindungszeichenfolge (`UID=…;PWD=…`) hinweist, also auch in `UID=n;HOME=/a;PWD=/…` und `UID=n&&PWD=/…`, nach `$PWD:` mit `/` oder `~` am Anfang, und nach `pwd:` oder `PWD:`, wenn es wie ein üblicher Ordner beginnt (`/Users/`, `/home/`, `/tmp`, …). Dort steht in der Shell der Arbeitsordner. `Pwd=/…`, `pwd=/…` und `MYSQL_PWD=/…` verschwinden
 - private Schlüssel ohne Kopfzeile, PuTTY-, SSH2- und age-Schlüssel
 - verschlüsselte oder umkodierte Zugangsdaten, z. B. Base64
 
