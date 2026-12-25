@@ -324,10 +324,31 @@ private func statusChange(_ file: URL) throws -> [Int] {
     #expect(try diary.open().list().count == 1)
 }
 
+@Test func frueheresTagebuchOhneKennungBekommtSieBeimOeffnen() throws {
+    let diary = TemporaryDiary()
+    let original = try diary.open().upsert(entry("vorher", session: "s"))
+    try DatabaseQueue(path: diary.file.path).writeWithoutTransaction {
+        try $0.execute(sql: "PRAGMA application_id = 0")
+    }
+    try makeReadableForOthers(diary.file)
+
+    let store = try diary.open()
+    #expect(try store.list() == [original])
+    let applicationID = try DatabaseQueue(path: diary.file.path).read {
+        try Int.fetchOne($0, sql: "PRAGMA application_id")
+    }
+    #expect(applicationID == 0x5157_494E)
+    #expect(try permissions(diary.file.path) == 0o600)
+    try store.upsert(entry("nachher", session: "t"))
+    #expect(try diary.open().list().count == 2)
+}
+
 @Test(arguments: [
     "CREATE TABLE fremd (x)",
     "CREATE TABLE fremd (x); PRAGMA user_version = 1",
     "CREATE TABLE fremd (x); PRAGMA user_version = 7",
+    "CREATE TABLE fremd (x); PRAGMA application_id = 1364674894",
+    "CREATE TABLE fremd (x); PRAGMA application_id = 1364674894; PRAGMA user_version = 1",
     "PRAGMA user_version = 1",
     "PRAGMA application_id = 1",
 ])
