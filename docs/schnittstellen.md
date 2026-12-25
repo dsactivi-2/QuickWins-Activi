@@ -15,7 +15,7 @@ Grundlage für die Plugins und für die Anbindung im Browser. Ergebnis von Issue
 
 So sind Aussagen gekennzeichnet:
 
-- **Belegt** ist alles mit Quellenkürzel. **[T1]** bis **[T10]** sind eigene [Tests](#eigene-tests).
+- **Belegt** ist alles mit Quellenkürzel. **[T1]** bis **[T11]** sind eigene [Tests](#eigene-tests).
 - **Geschlossen** heißt: aus Belegen gefolgert, nicht direkt nachgewiesen.
 - **Offen** steht gesammelt am [Ende](#offen).
 
@@ -31,9 +31,10 @@ So sind Aussagen gekennzeichnet:
 
 Das gilt für alle vier Plugins:
 
-- Das Ereignis kann für dieselbe Sitzung **mehrfach** kommen. Der Schlüssel für den Eintrag ist die Sitzungs-ID, nicht das Ereignis.
-- Das Ereignis kann **ausbleiben** oder verspätet kommen, vor allem bei Hermes als Bot und bei Codex ohne Freigabe.
-- Der Verarbeiter muss in einer **eigenen Prozesssitzung** (`setsid`) starten. `&` und `nohup` reichen bei Codex nicht, sobald das Zeitlimit greift [T4].
+- Das Ereignis kann für dieselbe Sitzung **mehrfach** kommen, weil sie danach weitergehen kann. Der Schlüssel für den Eintrag ist die Sitzungs-ID, nicht das Ereignis.
+- Das Ereignis kann **ausbleiben** oder verspätet kommen, vor allem bei Hermes als Bot oder Cron-Job und bei Codex ohne Freigabe.
+- Der Verarbeiter soll in einer **eigenen Prozesssitzung** starten, also über den Systemaufruf `setsid()`. Für Codex ist das belegt: `&` und `nohup` reichen nicht, sobald das Zeitlimit greift [T4]. Für Claude Code, Hermes und Pi ist es daraus geschlossen und nicht getestet.
+- Einen Befehl `setsid` gibt es auf dem geprüften Mac nicht. Das Plugin muss den Systemaufruf selbst auslösen [T4].
 
 ## Claude Code
 
@@ -47,7 +48,7 @@ Das gilt für alle vier Plugins:
 
 - `SessionEnd` löst beim Beenden, bei `/clear` und beim Wechsel mit interaktivem `/resume` aus [CC-Hooks].
 - Felder: `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `reason` (`clear`, `resume`, `logout`, `prompt_input_exit`, `other`) [CC-Hooks].
-- Zeitlimit: 1,5 s. Ein `timeout` in einem **Plugin** erhöht das Gesamtbudget nicht. Nur Nutzer können es anheben, über `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` [CC-Hooks].
+- Zeitlimit: 1,5 s. Ein `timeout` in einem **Plugin** erhöht das Gesamtbudget nicht. Nur Nutzer können es anheben: mit `timeout` an einem Hook in ihren Einstellungsdateien (bis 60 s) oder über `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` [CC-Hooks].
 - Startet der Hook einen Hintergrundprozess, müssen dessen stdout und stderr umgeleitet sein. Sonst dauert der Hook bis zu 10 s länger [CC-Hooks].
 
 ### Sitzungsdaten
@@ -76,7 +77,7 @@ Die Quellen widersprechen sich hier: Die Build-Seite nennt Hooks nur für „man
 
 - Installieren und Aktivieren gibt Hooks **nicht** frei [CX-Hooks].
 - CLI: Beim Start erscheint „Hooks need review“, später geht es über `/hooks`. Desktop: „Review hooks“ oder Settings > Hooks [CX-Hooks]. Der CLI-Dialog ist getestet [T3].
-- Die Freigabe steht als `trusted_hash` unter `[hooks.state."…"]` in `config.toml` [T3]. Ändert ein Update den Hook, ist eine neue Freigabe nötig [CX-Hooks].
+- Die Freigabe steht als `trusted_hash` unter `[hooks.state."…"]` in `config.toml` [T3]. Ändert ein Update den Hook oder ein mitgeliefertes Skript, ist eine neue Freigabe nötig, auch bei gleicher Hook-Definition [CX-Hooks].
 - Ohne Freigabe überspringt `codex exec` den Hook **ohne Warnung** [T2].
 
 ### Sitzungsende
@@ -120,15 +121,21 @@ Gemeint ist der Hermes Agent von NousResearch. `plugin.yaml`, `register(ctx)` un
 
 | | `on_session_end` | `on_session_finalize` |
 | --- | --- | --- |
-| Löst aus | **nach jeder Antwort**, trotz des Namens [HE-Hooks] [T7] | beim Abbau der Sitzung: Beenden, `/new`, `/reset`, Herunterfahren des Gateways [HE-Hooks] [T7] |
+| Löst aus | **nach jeder Antwort**, trotz des Namens [HE-Hooks] [T7] | beim Abbau der Sitzung: Beenden, `/new`, `/reset`, Herunterfahren des Gateways [HE-Hooks] [T7], dazu lokal nach Verbindungsabbruch [T11] und bei TUI/Desktop nach Leerlauf [HE-Reaper]. Nicht bei Cron-Jobs [HE-Cron] |
 | Felder | `session_id`, `task_id`, `turn_id`, `completed`, `failed`, `interrupted`, `model`, `platform` u. a. [T7] | `session_id` (kann `None` sein), `platform`, je nach Weg `reason`, `old_session_id`, `new_session_id` [HE-Hooks] |
-| Zeitlimit | 30 s, einstellbar über `plugins.hook_callback_timeout` [HE-Plugins] | keins für den Hook. Das Gateway wartet beim Zurücksetzen 10 s [HE-Run] |
+| Zeitlimit | 30 s, einstellbar über `plugins.hook_callback_timeout` [HE-Plugins] | keins für den Hook [HE-Dispatch]. Das Gateway wartet 10 s, beim Zurücksetzen und beim Herunterfahren [HE-Run] [HE-Shutdown] |
 
 Für „ein Eintrag je Sitzung“ passt nur `on_session_finalize`. Es hat aber Lücken:
 
-- **Bots:** Gespräche im Gateway enden weder nach Leerlauf noch am Tageswechsel, nur mit `/new` [HE-Sessions]. Bei einem Bot, bei dem niemand `/new` tippt, kommt das Ereignis im laufenden Betrieb nicht (geschlossen).
+- **Bots, Leerlauf:** Gespräche im Messenger-Gateway enden weder nach Leerlauf noch am Tageswechsel, nur mit `/new` oder `/reset` [HE-Sessions]. Nach 3600 s Leerlauf (`agent.agent_cache.idle_ttl_secs`), über 128 Agenten (`max_size`) oder bei Speicherdruck (`memory_high_mb`) gibt das Gateway nur den Agenten aus dem Speicher frei [HE-Defaults] [HE-Cache]. Die Sitzung läuft mit gleicher ID weiter [HE-Sessions] [T11].
+- **Bots, Quellen widersprechen sich:** Laut einem Satz der Doku läuft der Hook auch bei „idle-expiry and cache eviction in the gateway“, laut einem anderen beendet die Verdrängung das Gespräch nicht [HE-Hooks]. Im Quellcode ruft die Verdrängung `on_session_finalize` nicht auf [HE-Cache], im Test mit einer lokalen Sitzung kam nichts [T11]. Für v1.0.8 gilt der Code: Tippt niemand `/new`, kommt das Ereignis im laufenden Betrieb nicht (geschlossen).
+- **Zeitgesteuertes Zurücksetzen:** Nur mit dem Zusatz-Plugin `hermes-session-reset-policy`. Die alten Einstellungen `session_reset` ignoriert Hermes selbst [HE-Sessions]. Es setzt erst bei der **nächsten Nachricht** nach Ablauf der Frist zurück und löst dabei `on_session_finalize` für die alte Sitzung aus [HE-ResetPolicy]. Schreibt niemand mehr, kommt also nichts (geschlossen).
+- **Cron-Jobs:** Hier kommt `on_session_finalize` nicht. Der Scheduler beendet nur die Zeile in der Datenbank [HE-Cron]. Die Doku sagt dasselbe („don't finalize sessions“), der folgende Satz „the hook still runs“ passt nicht dazu [HE-Hooks].
+- **Verbindungsabbruch:** Verschwindet das Terminal, ohne die Sitzung zu schließen, kommt das Ereignis erst 300 s später (`sessions.orphan_end_grace_s`, `0` schaltet es ab) mit `reason: ws_orphan_reap` [HE-Sessions] [T11]. Nach einem Neustart des Gateways kommt es frühestens 6 Stunden nach der letzten Aktivität [HE-Sessions].
+- **TUI und Desktop:** Das Ereignis kommt auch nach Leerlauf (Standard 6 Stunden, `HERMES_TUI_SESSION_TTL_S`), wenn keine Verbindung mehr besteht [HE-Reaper] [HE-TUI].
+- **Danach geht es weiter:** Die nächste Nachricht öffnet eine so beendete Sitzung mit **gleicher ID** wieder [HE-Sessions] [T11]. Dann kommt das Ereignis erneut.
 - **Herunterfahren:** Das Gateway finalisiert nur gerade aktive Agenten [HE-Shutdown]. Im Test löste SIGTERM bei ruhendem Gateway nichts aus [T8].
-- **`hermes -z`, Quellen widersprechen sich:** Laut Doku löst das Ende eines Einzelaufrufs aus [HE-Hooks]. Im Test kam nur `on_session_end`, auch nicht später [T8]. Für v1.0.8 ist darauf kein Verlass.
+- **`hermes -z`:** Das Ereignis kommt nicht beim Ende des Befehls, sondern 300 s später als `ws_orphan_reap` [T11]. Endet das Gateway vorher, bleibt es zunächst aus [T8].
 - Es gibt weder Transkriptpfad noch Nutzer- oder Chat-ID [HE-Hooks]. Beides muss über `session_id` aus der Datenbank kommen.
 
 ### Sitzungsdaten
@@ -190,26 +197,27 @@ Ein einfaches `claude -p` lädt Hooks, Plugins, MCP-Server und `CLAUDE.md`, auch
 
 Weitere Schalter [CC-CLI]:
 
-- `--tools ""` schaltet alle eingebauten Tools ab, aber keine MCP-Tools. Dafür ist `--strict-mcp-config` da.
+- `--tools ""` schaltet alle eingebauten Tools ab, aber keine MCP-Tools. `--strict-mcp-config` sperrt konfigurierte MCP-Server, lässt aber den eingebauten Server `claude-artifacts` zu. Erst `--disallowedTools "mcp__*"` entfernt alle MCP-Tools.
 - `--no-session-persistence` speichert keine Sitzung. So entsteht kein Transkript der Zusammenfassung.
 - `--settings '{"disableAllHooks":true}'` schaltet Hooks zusätzlich ab [CC-Hooks].
 
 Vorschlag, aus der Dokumentation geschlossen und **nicht ausgeführt**:
 
 ```sh
-claude -p --safe-mode --tools "" --strict-mcp-config \
+claude -p --safe-mode --tools "" --strict-mcp-config --disallowedTools "mcp__*" \
   --settings '{"disableAllHooks":true}' --no-session-persistence \
   --output-format json --system-prompt "$ANWEISUNG" < sitzung-gefiltert.txt
 ```
 
 - Aufruf aus einem leeren Arbeitsordner.
 - Trotzdem eine eigene Umgebungsvariable gegen Endlosschleifen setzen. `CLAUDECODE` reicht nicht, weil auch normale Unterprozesse sie bekommen [CC-Env].
+- **Anmeldung im Hook:** Ein `claude -p`, das aus einem Hook startet, erbt `CLAUDE_CODE_OAUTH_TOKEN` nicht [CC-Env]. Wer sich nur mit `claude setup-token` angemeldet hat, bekommt dort „Not logged in“ (geschlossen).
 - **Risiko:** `--bare` soll künftig Standard für `-p` werden [CC-Headless]. Ein Aufruf mit Abo-Login könnte dann scheitern (geschlossen).
 
 ### Abrechnung
 
 - **Mit Abo-Login:** Der Verbrauch zählt gegen die Limits des Abos [CC-Billing]. Eine angekündigte Änderung daran ist seit dem 15.06.2026 ausgesetzt [CC-Billing].
-- **Mit API-Schlüssel:** Abrechnung nach Tokens. Ist `ANTHROPIC_API_KEY` gesetzt, benutzt `claude -p` ihn **immer**, auch bei vorhandenem Abo [CC-Auth]. Für den Aufruf sollte die Variable daher bewusst gesetzt oder entfernt werden (geschlossen).
+- **Mit API-Schlüssel:** Abrechnung nach Tokens. Ist `ANTHROPIC_API_KEY` gesetzt, benutzt `claude -p` ihn **immer**, auch bei vorhandenem Abo [CC-Auth]. Vor dem Abo-Login kommen außerdem `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `ANTHROPIC_AUTH_TOKEN` und `apiKeyHelper` [CC-Auth]. Für den Aufruf sollten diese Angaben daher bewusst gesetzt oder entfernt werden (geschlossen).
 - **Monatliches API-Guthaben, Quellen widersprechen sich:** Laut Hilfeartikel deckt es bei Max, Ultra und Team auch `claude -p`, wenn der API-Schlüssel der verknüpften Organisation benutzt wird [CC-Billing]. Die Plattform-Doku führt „Claude Code: No“ und „Agent SDK: Yes“ [CC-Credits]. Nicht darauf bauen.
 - **Recht:** Andere Entwickler dürfen in ihren Produkten kein claude.ai-Login anbieten und keine Anfragen über Abo-Zugangsdaten ihrer Nutzer leiten. Die Anmeldung im unveränderten Claude Code mit dem eigenen Abo ist erlaubt [CC-Legal]. QuickWins startet das lokal installierte Claude Code des Nutzers. Dass das zulässig ist, ist geschlossen und nicht bestätigt.
 
@@ -247,7 +255,7 @@ Die aktuelle MCP-Spezifikation ist 2026-07-28 [MCP-Version]. OpenAI verweist fü
 
 ### Claude im Browser
 
-- Eigene Connectors gibt es in allen Tarifen von Free bis Enterprise, bei Free nur einen. In Team und Enterprise legt sie ein Owner an [CL-Connectors].
+- Eigene Connectors gibt es in allen Tarifen von Free bis Enterprise, bei Free nur einen. In Team legt sie ein Owner an, in Enterprise auch Personen mit einer eigenen Rolle, die „Manage access to Libraries“ enthält [CL-Connectors].
 - Claude verbindet sich aus der Cloud von Anthropic, auch in der Desktop-App. Der Server muss öffentlich auf Port 443 erreichbar sein [CL-Connectors].
 - Anmeldung: OAuth mit CIMD, DCR oder eigenem Client und PKCE `S256`. Rücksprungadresse ist `https://claude.ai/api/mcp/auth_callback` [CL-Auth].
 - Ein fester API-Schlüssel geht auch, ordnet in Team und Enterprise aber keine einzelnen Personen zu [CL-Auth]. Für #26 passt deshalb nur OAuth (geschlossen).
@@ -258,12 +266,12 @@ Hier stehen nur Funde, keine Entscheidungen.
 
 | Issue | Fund |
 | --- | --- |
-| #14 | Der Standard `claude -p` braucht Schalter. `--bare` passt nicht zu Nutzern mit Abo. |
-| #18 | Das Limit von 1,5 s ist bestätigt. Der Verarbeiter braucht eine eigene Prozesssitzung und umgeleitete Ausgaben. |
-| #21 | Das Limit ist mit 1 s enger als bei Claude Code. `/quit` löst verzögert aus. Ohne Freigabe passiert still nichts. Dateien können komprimiert sein. |
-| #22 | Bei Dauerbetrieb als Bot kommt `on_session_finalize` nur nach `/new`. „Ein Eintrag je Sitzung, auch als Bot“ braucht einen zusätzlichen Auslöser oder eine andere Zusage. MCP lässt sich im nativen Plugin nicht mitliefern. |
+| #14 | Der Standard `claude -p` braucht Schalter. `--bare` passt nicht zu Nutzern mit Abo. „Keine Tools“ braucht zusätzlich `--disallowedTools "mcp__*"`. Aus einem Hook gestartet fehlt `CLAUDE_CODE_OAUTH_TOKEN`. |
+| #18 | Das Limit von 1,5 s ist bestätigt. Der Verarbeiter braucht umgeleitete Ausgaben und sollte in einer eigenen Prozesssitzung laufen (geschlossen, nur für Codex getestet). Nutzer mit `claude setup-token` sind im Hook nicht angemeldet. |
+| #21 | Das Limit ist mit 1 s enger als bei Claude Code, das Plugin darf selbst bis 3 s setzen. `/quit` löst verzögert aus. Ohne Freigabe passiert bei `codex exec` still nichts, im Terminal erscheint ein Dialog. Jedes Update mit geändertem Skript braucht eine neue Freigabe, bis dahin läuft der Hook nicht (geschlossen). Dateien können komprimiert sein. |
+| #22 | Bei Dauerbetrieb als Bot kommt `on_session_finalize` nur nach `/new` oder `/reset`, auch nicht nach Leerlauf, und bei Cron-Jobs gar nicht. „Ein Eintrag je Sitzung, auch als Bot“ braucht einen zusätzlichen Auslöser oder eine andere Zusage. Lokale Sitzungen können nach dem Ereignis mit gleicher ID weitergehen, der Eintrag muss dann aktualisiert werden. MCP lässt sich im nativen Plugin nicht mitliefern. |
 | #23 | `reload` überspringen, übernommene Zeilen nach `fork` erkennen. |
-| #26 | Plus und Pro sind für Schreibzugriff nicht ausdrücklich belegt. |
+| #26 | Plus und Pro sind für Schreibzugriff nicht ausdrücklich belegt. Das Issue verlangt die aktuelle MCP-Spezifikation, also 2026-07-28. OpenAI verweist bei der Anmeldung überwiegend auf 2025-11-25. |
 
 ## Eigene Tests
 
@@ -274,13 +282,14 @@ Alle Tests liefen am 25.12.2026 unter macOS in einem getrennten Benutzerordner, 
 | T1 | `codex plugin marketplace add <pfad>`, `codex plugin add probe@probe-market` | Installation klappt ohne Desktop-App und Anmeldung |
 | T2 | `codex exec "hallo"`, danach mit `--dangerously-bypass-hook-trust` | ohne Freigabe kein Hook und keine Warnung, mit Schalter laufen `Stop` und `SessionEnd` |
 | T3 | `codex` im Terminal, „Trust all and continue“ | Dialog erscheint, `trusted_hash` steht in `config.toml`, Hooks laufen |
-| T4 | `codex exec` mit Hook, der drei Hintergrundprozesse startet (`&`, `nohup`, `setsid`) | Hook rechtzeitig fertig: alle drei laufen weiter. Zeitlimit überschritten: **nur `setsid` überlebt**. `timeout: 10` wird mit Warnung auf 3 s gekürzt |
+| T4 | `codex exec` mit Hook, der drei Hintergrundprozesse startet (`&`, `nohup`, eigene Prozesssitzung). Diese entstand mit `/usr/bin/perl -MPOSIX -e 'exit if fork; POSIX::setsid(); exec @ARGV' <befehl>` | Hook rechtzeitig fertig: alle drei laufen weiter. Zeitlimit überschritten: **nur der Prozess mit `setsid()` überlebt**. `timeout: 10` wird mit Warnung auf 3 s gekürzt |
 | T5 | `codex`, eine Antwort, `/quit`, mit und ohne `--no-daemon` | mit `--no-daemon` sofort `SessionEnd`, sonst 60 s nach dem Abmelden |
 | T6 | `codex exec resume <id>`; `codex --no-daemon`, `/new`, `/quit` | gleiche ID löst erneut aus; zwei Ereignisse erst beim Beenden |
 | T7 | `hermes chat`, eine Antwort, `/new`, `/quit` | `on_session_end` nach der Antwort, obwohl die Sitzung weiterlief, `on_session_finalize` nach `/new` (`new_session`) und `/quit` (`cli_close`). Alle Hooks im selben Gateway-Prozess |
-| T8 | `hermes -z "hallo"`, später SIGTERM an das ruhende Gateway | nur `on_session_end`, kein `on_session_finalize`. In `state.db` bleibt `ended_at` leer |
+| T8 | `hermes -z "hallo"`, nach rund 3 Minuten SIGTERM an das ruhende Gateway | nur `on_session_end`, kein `on_session_finalize`. In `state.db` bleibt `ended_at` leer. Die 300 s aus T11 waren noch nicht um |
 | T9 | `pi install <pfad>`, `pi -p "hallo"`, im Terminal `/reload`, `/fork`, `/clone`, `/new`, `/quit` | Gründe wie in der Tabelle. Kopierte Einträge behalten ihre IDs |
 | T10 | vorhandene Codex-Sitzungsdateien nach Ort, Endung und Feldnamen gelesen, ohne Inhalte | Aufbau wie beschrieben, ältere Dateien überwiegend `.jsonl.zst` |
+| T11 | Hermes mit `agent.agent_cache.idle_ttl_secs: 5`: `hermes -z "hallo"`; `hermes chat`, eine Antwort, rund 5 Minuten Pause, zweite Antwort, Terminal hart beendet; danach `hermes chat --resume <id> -q "drei"` | Das Log meldet die Verdrängung beider Agenten, ohne `on_session_finalize`. Die zweite Antwort lief unter gleicher ID. 300 s nach `-z` und nach dem Abbruch kam `on_session_finalize` mit `ws_orphan_reap`. Die fortgesetzte Sitzung behielt ihre ID und löste sofort erneut aus (`cli_close`) |
 
 ## Offen
 
@@ -290,11 +299,13 @@ Alle Tests liefen am 25.12.2026 unter macOS in einem getrennten Benutzerordner, 
 - **Codex, Desktop-App:** Verhalten von Plugin-Hooks dort nicht selbst getestet.
 - **Codex, Komprimierung:** Das zuständige Feature heißt `local_thread_store_compression` und steht in der CLI als „under development“ und aus. Trotzdem gibt es komprimierte Dateien. Was sie auslöst, ist ungeklärt.
 - **Codex, Leerlauf:** ob 30 Minuten aus der Doku für Desktop-App oder spätere Versionen gelten, ist ungeklärt.
-- **Hermes als Bot:** Verhalten mit echtem Messenger, mehreren Nutzern und Herunterfahren während einer Antwort nur aus Doku und Quellcode.
+- **Hermes als Bot:** Verhalten mit echtem Messenger, mehreren Nutzern und Herunterfahren während einer Antwort nur aus Doku und Quellcode. Die Verdrängung nach Leerlauf ist nur mit lokalen Sitzungen getestet.
+- **Hermes, weitere Auslöser:** Cron-Jobs, Leerlauf in TUI/Desktop und das Plugin `hermes-session-reset-policy` sind nur aus dem Quellcode belegt, nicht getestet.
+- **Prozesssitzung:** ob der Verarbeiter bei Claude Code, Hermes und Pi eine eigene Prozesssitzung braucht, ist nicht getestet.
 - **Hermes, Paket:** ob ein Ordner zugleich natives Plugin und portables Paket sein kann, ist ungeprüft.
 - **Pi:** `/resume` und `/tree` nur aus der Doku, nicht getestet.
 - **ChatGPT Plus und Pro:** Schreibzugriff nicht ausdrücklich belegt und nicht getestet.
-- **Linux:** Alle Tests liefen nur unter macOS. Laut Changelog beendet Claude Code auf manchen Linux-Rechnern bei überschrittenem Zeitlimit auch die Hintergrundprozesse des Hooks [CC-Changelog].
+- **Linux:** Alle Tests liefen nur unter macOS. Laut Changelog beendet ein **Self-hosted runner** von Claude Code auf manchen Linux-Rechnern bei überschrittenem Zeitlimit auch die Hintergrundprogramme des Hooks [CC-Changelog]. Ob die normale CLI unter Linux das auch tut, ist offen.
 
 ## Quellen
 
@@ -344,6 +355,13 @@ Alle abgerufen am 25.12.2026.
 - [HE-Sessions] [`user-guide/sessions.mdx`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/apps/docs/content/en/user-guide/sessions.mdx)
 - [HE-Run] [`gateway/run.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/gateway/run.py)
 - [HE-Shutdown] [`gateway/run_shutdown.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/gateway/run_shutdown.py)
+- [HE-Cache] [`gateway/run_agent_cache.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/gateway/run_agent_cache.py)
+- [HE-Defaults] [`hermes_cli/config_defaults.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/hermes_cli/config_defaults.py)
+- [HE-Dispatch] [`hermes_cli/plugins_dispatch.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/hermes_cli/plugins_dispatch.py)
+- [HE-Cron] [`cron/scheduler_bookkeeping.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/cron/scheduler_bookkeeping.py)
+- [HE-Reaper] [`tui_gateway/session_reaper.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/tui_gateway/session_reaper.py)
+- [HE-TUI] [`tui_gateway/server.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/tui_gateway/server.py)
+- [HE-ResetPolicy] [`hermes-session-reset-policy` 0.5.0, `__init__.py`](https://github.com/fastfinge/hermes-session-reset-policy/blob/45b94a09f553c4b647036ff844edb10217fc4f99/__init__.py), im Plugin-Katalog von Hermes gelistet
 
 **Pi** (Tag `v1.11.0`)
 
