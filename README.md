@@ -2,7 +2,7 @@
 
 Arbeitstagebuch, das sich aus Sitzungen mit Claude Code, Codex, Hermes und Pi selbst füllt. Native Mac-App, dazu ein Dashboard auf dem eigenen Server zum Verwalten und Synchronisieren.
 
-**Stand:** Projektgerüst, Regeln, Prüfungen und Backlog. Dazu das Notizbuch-Design für App und Dashboard mit Beispieldaten, noch ohne Speicher und Server.
+**Stand:** Projektgerüst, Regeln, Prüfungen und Backlog. Dazu das Notizbuch-Design für App und Dashboard mit Beispieldaten. Die App ist noch nicht an den Speicher angebunden, der Server fehlt noch.
 
 `swift run QuickWinsApp` öffnet das Beispiel-Tagebuch auf dem Mac. Die Dashboard-Vorlage liegt unter `Sources/QuickWinsServer/Dashboard/`, `index.html` lässt sich direkt im Browser öffnen.
 
