@@ -7,10 +7,7 @@ import Testing
 
 @MainActor @Test func schriftenSindMitgeliefert() {
     Theme.registerFonts()
-    for name in [
-        "PlaywriteDEGrund-Regular", "AtkinsonHyperlegibleNext-Regular",
-        "AtkinsonHyperlegibleNext-Bold",
-    ] {
-        #expect(NSFont(name: name, size: 12) != nil, "\(name) fehlt")
+    for face in Theme.Face.allCases {
+        #expect(NSFont(name: face.rawValue, size: 12) != nil, "\(face.rawValue) fehlt")
     }
 }

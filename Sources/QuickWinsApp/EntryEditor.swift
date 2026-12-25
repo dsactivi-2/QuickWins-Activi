@@ -46,7 +46,7 @@ struct EntryEditor: View {
                     .font(Theme.text(12))
                     .foregroundStyle(Theme.inkSoft)
                 Spacer()
-                Button("Abbrechen", role: .cancel, action: cancel)
+                Button("Abbrechen", role: .cancel, action: model.cancelDraft)
                     .buttonStyle(InkButtonStyle())
                     .keyboardShortcut(.cancelAction)
                 Button("Sichern") { model.save(draft) }
@@ -70,10 +70,6 @@ struct EntryEditor: View {
         } message: {
             Text("Der geänderte Text geht dabei verloren.")
         }
-    }
-
-    private func cancel() {
-        if draft.hasChanges { draft.asksToDiscard = true } else { model.draft = nil }
     }
 
     private func field(_ label: String, _ field: Field, @ViewBuilder content: () -> some View)

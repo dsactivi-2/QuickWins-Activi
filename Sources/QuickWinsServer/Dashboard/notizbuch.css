@@ -223,6 +223,8 @@ section > p {
     position: relative;
     margin-top: var(--square);
     padding-top: 2px;
+    /* Platz für Uhrzeit und Quelle am Rand, auch wenn der Text fehlt */
+    min-height: 3.75rem;
 }
 
 .entry > .meta {
@@ -406,6 +408,10 @@ button:hover,
 
     h1 {
         font-size: 1.375rem;
+    }
+
+    .entry {
+        min-height: 0;
     }
 
     .entry > .meta {

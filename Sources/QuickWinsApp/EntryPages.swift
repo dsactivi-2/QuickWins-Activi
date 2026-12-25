@@ -59,7 +59,10 @@ private struct NotebookPage<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Theme.square * 1.5) {
+            // Eine LazyVStack schätzt die Höhe und baut den Eintrag im Fokus ab, „Ende“ und Tab
+            // gingen dann fehl.
+            // shortcut: baut alle Einträge auf (1000 Treffer rund 1 s), bei mehr Treffern begrenzen.
+            VStack(alignment: .leading, spacing: Theme.square * 1.5) {
                 VStack(alignment: .leading, spacing: Theme.square / 2) {
                     Text(title)
                         .font(Theme.handwriting(28))
@@ -78,12 +81,14 @@ private struct NotebookPage<Content: View>: View {
             .background(ScrollProbe(scroller: scroller))
         }
         .background(Paper())
+        // Sonst springt Tab nach dem letzten Eintrag mitten in die Seite statt zur Suche.
+        .focusSection()
         .onKeyPress(keys: Set(PageScroller.steps.keys)) { scroller.scroll($0.key) }
     }
 }
 
-/// Blättert mit den Pfeiltasten. SwiftUI kann unter macOS 14 nur zu ganzen Einträgen springen, das
-/// Ende eines langen Eintrags wäre ohne Maus nicht erreichbar.
+/// Blättert mit den Pfeiltasten und holt den Eintrag im Fokus ins Bild. SwiftUI kann unter macOS 14
+/// nur zu ganzen Einträgen springen, das Ende eines langen Eintrags wäre ohne Maus nicht erreichbar.
 @MainActor
 private final class PageScroller: ObservableObject {
     /// Strecke je Taste, abhängig von der sichtbaren Höhe.
@@ -108,6 +113,15 @@ private final class PageScroller: ObservableObject {
         scrollView.reflectScrolledClipView(clip)
         return .handled
     }
+
+    /// Holt die Ansicht ins Bild, von einer zu hohen den Anfang.
+    func reveal() {
+        guard let view, let clip = view.enclosingScrollView?.contentView else { return }
+        let space = Theme.square / 2
+        let height = min(view.bounds.height + 2 * space, clip.bounds.height)
+        let top = view.isFlipped ? -space : view.bounds.height + space - height
+        view.scrollToVisible(NSRect(x: 0, y: top, width: 1, height: height))
+    }
 }
 
 /// Unsichtbare Ansicht, über die `PageScroller` die umgebende Bildlaufansicht findet.
@@ -129,6 +143,8 @@ struct EntryRow: View {
     let entry: Entry
     let edit: (Entry) -> Void
     @FocusState private var isFocused: Bool
+    @FocusState private var isButtonFocused: Bool
+    @StateObject private var scroller = PageScroller()
 
     var body: some View {
         HStack(alignment: .top, spacing: Theme.square * 1.5) {
@@ -161,6 +177,7 @@ struct EntryRow: View {
                         .font(Theme.text(13))
                         .underline()
                         .foregroundStyle(Theme.pen)
+                        .focused($isButtonFocused)
                         .accessibilityLabel("Eintrag zu \(entry.projectTitle) bearbeiten")
                 }
                 Text(entry.summary)
@@ -182,8 +199,11 @@ struct EntryRow: View {
         .accessibilityLabel("Eintrag, \(entry.createdAt.timeTitle) Uhr, \(entry.projectTitle)")
         .accessibilityAction(named: "Bearbeiten") { edit(entry) }
         .contentShape(.rect)
+        .background(ScrollProbe(scroller: scroller))
         .focusable()
         .focused($isFocused)
+        .onChange(of: isFocused) { if isFocused { scroller.reveal() } }
+        .onChange(of: isButtonFocused) { if isButtonFocused { scroller.reveal() } }
         .modifier(FocusFrame(isFocused: isFocused))
         .padding(.leading, Theme.square / 2)
         .onKeyPress(.return) {

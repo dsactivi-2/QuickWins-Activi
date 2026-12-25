@@ -19,16 +19,23 @@ enum Theme {
     static let square: CGFloat = 20
     static let marginWidth: CGFloat = 140
 
+    /// PostScript-Namen der mitgelieferten Schriften.
+    enum Face: String, CaseIterable {
+        case handwriting = "PlaywriteDEGrund-Regular"
+        case text = "AtkinsonHyperlegibleNext-Regular"
+        case bold = "AtkinsonHyperlegibleNext-Bold"
+    }
+
     static func handwriting(_ size: CGFloat) -> Font {
-        .custom("PlaywriteDEGrund-Regular", size: size)
+        .custom(Face.handwriting.rawValue, size: size)
     }
 
     static func text(_ size: CGFloat = 15) -> Font {
-        .custom("AtkinsonHyperlegibleNext-Regular", size: size)
+        .custom(Face.text.rawValue, size: size)
     }
 
     static func bold(_ size: CGFloat = 15) -> Font {
-        .custom("AtkinsonHyperlegibleNext-Bold", size: size)
+        .custom(Face.bold.rawValue, size: size)
     }
 
     /// Macht die mitgelieferten Schriften in diesem Prozess bekannt.

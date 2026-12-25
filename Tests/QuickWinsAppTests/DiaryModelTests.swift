@@ -57,10 +57,14 @@ private func entry(
     #expect(!item.matches("Lager fehlt"))
 }
 
-@Test func datumIstDeutsch() {
-    #expect(date(24, 12).fullTitle == "Donnerstag, 24. Dezember 2026")
-    #expect(date(24, 12).monthTitle == "Dezember 2026")
-    #expect(date(24, 9, 5).timeTitle.hasSuffix(":05"))
+@Test func datumIstDeutsch() throws {
+    // Die Anzeige folgt der Zeitzone des Systems, also auch der Testwert.
+    let date = try #require(
+        Calendar(identifier: .gregorian).date(
+            from: DateComponents(year: 2026, month: 12, day: 24, hour: 9, minute: 5)))
+    #expect(date.fullTitle == "Donnerstag, 24. Dezember 2026")
+    #expect(date.monthTitle == "Dezember 2026")
+    #expect(date.timeTitle == "09:05")
 }
 
 @MainActor @Test func ladefehlerWirdGezeigtUndLaesstSichWiederholen() {
@@ -108,6 +112,32 @@ private func entry(
     #expect(model.draft === draft)
     #expect(draft.failure == "Festplatte voll")
     #expect(draft.summary == "Darf nicht verloren gehen")
+}
+
+@MainActor @Test func offenerEntwurfWirdNichtErsetzt() throws {
+    let model = DiaryModel(load: { [entry()] }, store: { _ in })
+    model.newEntry()
+    let draft = try #require(model.draft)
+    draft.summary = "Darf nicht verloren gehen"
+
+    model.newEntry()
+    #expect(model.draft === draft)
+    model.edit(entry())
+    #expect(model.draft === draft)
+}
+
+@MainActor @Test func abbrechenFragtNurBeiAenderungenNach() throws {
+    let model = DiaryModel(load: { [entry()] }, store: { _ in })
+    model.newEntry()
+    model.cancelDraft()
+    #expect(model.draft == nil)
+
+    model.edit(entry())
+    let draft = try #require(model.draft)
+    draft.openItems = "Noch prüfen"
+    model.cancelDraft()
+    #expect(model.draft === draft)
+    #expect(draft.asksToDiscard)
 }
 
 @MainActor @Test func neuerEintragBrauchtTextUndZeigtSeinenTag() throws {

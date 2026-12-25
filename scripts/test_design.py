@@ -1,5 +1,6 @@
 """Prüft Farben, Kontraste und HTML-Vorlagen des Notizbuch-Designs."""
 
+import plistlib
 import re
 import unittest
 from html.parser import HTMLParser
@@ -10,6 +11,12 @@ DASHBOARD = ROOT / "Sources/QuickWinsServer/Dashboard"
 CSS = (DASHBOARD / "notizbuch.css").read_text(encoding="utf-8")
 THEME = (ROOT / "Sources/QuickWinsApp/Theme.swift").read_text(encoding="utf-8")
 PAGES = sorted(DASHBOARD.glob("*.html"))
+# Übliche Wörter englischer Oberflächen, die im Deutschen nicht vorkommen.
+ENGLISH = re.compile(
+    r"(?i)\b(the|and|or|of|to|with|your|you|no|not|new|all|add|edit|save|cancel|delete|close|open"
+    r"|search|find|filter|reset|submit|back|next|home|overview|settings|entry|entries|device|devices"
+    r"|agents|source|project|date|today|yesterday|sync|error|failed|retry|loading|skip|content)\b"
+)
 
 # Vordergrund, Hintergründe, Mindestkontrast nach WCAG 2.2 AA (Text 4,5, Bedienelemente 3).
 # Text auf Papier kann eine Karolinie kreuzen, deshalb zählt auch `grid` als Hintergrund.
@@ -60,11 +67,18 @@ class Page(HTMLParser):
     def __init__(self, path):
         super().__init__()
         self.tags = []
+        self.texts = []
         self.feed(path.read_text(encoding="utf-8"))
         self.close()
 
     def handle_starttag(self, tag, attrs):
         self.tags.append((tag, dict(attrs)))
+        self.texts += [
+            value for name, value in attrs if name in ("aria-label", "title", "placeholder", "alt")
+        ]
+
+    def handle_data(self, data):
+        self.texts.append(data)
 
     def all(self, name):
         return [attrs for tag, attrs in self.tags if tag == name]
@@ -83,6 +97,22 @@ class DesignTests(unittest.TestCase):
         for name, value, minimum in contrasts():
             with self.subTest(name):
                 self.assertGreaterEqual(value, minimum)
+
+    def test_dunkelmodus_und_fokusrahmen_im_dashboard(self):
+        self.assertRegex(CSS, r":root \{[^}]*color-scheme: light dark;")
+        self.assertRegex(CSS, r"\n:focus-visible \{[^}]*outline: 3px solid var\(--pen\);")
+        self.assertRegex(CSS, r"\.cover :focus-visible \{[^}]*outline-color: var\(--cover-ink\);")
+        # Nur das Sprungziel `main` darf ohne Rahmen bleiben.
+        hidden = re.findall(r"([^{}]+)\{[^}]*outline(?:-style|-width)?: (?:none|0)", CSS)
+        self.assertEqual([selector.strip() for selector in hidden], [".page:focus"])
+
+    def test_oberflaeche_ist_deutsch(self):
+        for path in PAGES:
+            with self.subTest(path.name):
+                self.assertEqual(ENGLISH.findall(" ".join(Page(path).texts)), [])
+        info = plistlib.loads((ROOT / "Sources/QuickWinsApp/Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleDevelopmentRegion"], "de")
+        self.assertEqual(info["CFBundleLocalizations"], ["de"])
 
     def test_schriften_und_lizenzen_liegen_bei(self):
         for file in re.findall(r'url\("([^"]+)"\)', CSS):

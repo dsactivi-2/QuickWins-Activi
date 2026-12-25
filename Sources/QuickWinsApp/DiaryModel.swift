@@ -46,11 +46,18 @@ final class DiaryModel {
     }
 
     func newEntry() {
+        guard draft == nil else { return }
         draft = EntryDraft(Entry(source: .manual, project: "", summary: ""), isNew: true)
     }
 
     func edit(_ entry: Entry) {
+        guard draft == nil else { return }
         draft = EntryDraft(entry, isNew: false)
+    }
+
+    func cancelDraft() {
+        guard let draft else { return }
+        if draft.hasChanges { draft.asksToDiscard = true } else { self.draft = nil }
     }
 
     /// Schließt den Entwurf erst, wenn der Eintrag wirklich gespeichert ist.

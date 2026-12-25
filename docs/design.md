@@ -10,7 +10,7 @@ App und Dashboard sind dasselbe Notizbuch: dunkler Deckel mit roten Ecken und Et
 | Abstände | `Theme.square`, `Theme.marginWidth` | `--square`, `--margin` |
 | Schriften | `Sources/QuickWinsApp/Fonts/` | `Sources/QuickWinsServer/Dashboard/schriften/` |
 
-- Die Farben müssen in beiden Dateien gleich sein. `scripts/test_design.py` prüft das und die Kontraste nach WCAG AA (Text mindestens 4,5:1, auch dort, wo er eine Karolinie kreuzt).
+- Die Farben müssen in beiden Dateien gleich sein. `scripts/test_design.py` prüft das, Fokusrahmen, Dunkelmodus, deutsche Texte und die Kontraste nach WCAG AA (Text mindestens 4,5:1, auch dort, wo er eine Karolinie kreuzt).
 - Ein Karo misst 20 Punkte. Abstände sind Vielfache davon oder die Hälfte.
 - Hell und dunkel folgen dem System.
 - Das Dashboard kommt ohne Skripte, ohne Stil im HTML und ohne fremde Server aus. Damit passt es zu einer strengen Content Security Policy.
@@ -26,10 +26,13 @@ App und Dashboard sind dasselbe Notizbuch: dunkler Deckel mit roten Ecken und Et
 | Taste | Wirkung |
 | --- | --- |
 | ⌘N, ⌘F | neuer Eintrag, suchen |
-| Tab | Suche, Tage, Einträge |
+| Tab, Umschalt-Tab | Suche, Tage, Einträge. Der Eintrag im Fokus rückt ins Bild, von einem langen der Anfang |
 | ↑ ↓ | in der Tagesliste den Tag wechseln, auf der Seite blättern (auch Bild auf, Bild ab, Pos1, Ende) |
 | Eingabe | Eintrag im Fokus bearbeiten |
 | ⌘S, Esc | sichern, abbrechen. Esc leert auch die Suche |
+
+- Ein geänderter Entwurf geht nur nach der Rückfrage „Änderungen verwerfen?“ verloren. Solange das Formular offen ist, tun ⌘N, ⌘W, ⌘Q und der rote Knopf nichts.
+- Die Seite baut alle Einträge auf. Eine `LazyVStack` schätzt die Höhe nur und baut den Eintrag im Fokus ab, dann erreicht „Ende“ das Seitenende nicht.
 
 ## Schriften
 

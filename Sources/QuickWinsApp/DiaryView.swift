@@ -78,6 +78,7 @@ private struct CoverLabel: View {
 private struct SearchField: View {
     @Binding var text: String
     @FocusState.Binding var isFocused: Bool
+    @FocusState private var isClearFocused: Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -98,10 +99,15 @@ private struct SearchField: View {
                 .focused($isFocused)
                 .onExitCommand { text = "" }
             if !text.isEmpty {
-                Button("Suche leeren", systemImage: "xmark.circle.fill") { text = "" }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.coverSoft)
+                Button("Suche leeren", systemImage: "xmark.circle.fill") {
+                    text = ""
+                    isFocused = true
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.coverSoft)
+                .focused($isClearFocused)
+                .modifier(FocusFrame(isFocused: isClearFocused, color: Theme.coverInk))
             }
         }
         .font(Theme.text(14))
