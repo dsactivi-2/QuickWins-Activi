@@ -42,7 +42,7 @@ Der Umweg über einen Auftrag ist nötig, weil Claude Code einem Hook aus einem 
 - **Von Hand:** `update` und `delete` setzen `isEditedByHand`. Gelöschte Einträge verlieren ihren Inhalt, die Zeile bleibt als Markierung.
 - **Lesen:** `get` und `list` zeigen keine gelöschten Einträge. `changes(since:)` liefert auch sie, sortiert nach Nummer.
 - **Rechte:** Neue Dateien bekommen 0600, neue Ordner 0700.
-- **Schema:** Die Version steht in `PRAGMA user_version`. Eine Datei mit neuerer Version lehnt `Store` ab.
+- **Schema:** Die Version steht in `PRAGMA user_version`. Eine Datei mit neuerer Version und fremde SQLite-Dateien lehnt `Store` ab. Wer `Source` erweitert, erhöht die Schemaversion, weil ältere Programme die neue Quelle sonst nicht lesen können.
 
 Die Wahl von GRDB und dem Journal begründet [ADR 0003](adr/0003-grdb-fuer-sqlite.md).
 

@@ -63,6 +63,26 @@ func manuelleEintraegeBleibenGetrennt(sessionID: String?) throws {
     #expect(Set(try store.list().map(\.summary)) == ["eins", "zwei"])
 }
 
+@Test func aenderungVonHandWirdGespeichert() throws {
+    let diary = TemporaryDiary()
+    let store = try diary.open()
+    let original = try store.upsert(entry("alt", session: "s", project: "alt", at: 1_000))
+    var edited = original
+    edited.createdAt = Date(timeIntervalSince1970: 500)
+    edited.project = "neues Projekt"
+    edited.summary = "neuer Text"
+    edited.openItems = "neuer Rest"
+    try store.update(edited)
+
+    let saved = try #require(try store.get(original.id))
+    #expect(saved.createdAt == edited.createdAt)
+    #expect(saved.project == "neues Projekt")
+    #expect(saved.summary == "neuer Text")
+    #expect(saved.openItems == "neuer Rest")
+    #expect(saved.updatedAt > original.updatedAt)
+    #expect(saved.isEditedByHand)
+}
+
 @Test func automatikLaesstHandarbeitUnveraendert() throws {
     let diary = TemporaryDiary()
     let store = try diary.open()
@@ -89,7 +109,11 @@ func manuelleEintraegeBleibenGetrennt(sessionID: String?) throws {
     let diary = TemporaryDiary()
     let store = try diary.open()
     let kept = try store.upsert(entry("bleibt", session: "a"))
-    let deleted = try store.upsert(entry("streng geheim", session: "b"))
+    // Länger als eine Seite: Nur mit secure_delete = ON werden auch frei gewordene Seiten geleert.
+    let long = String(repeating: "streng geheim ", count: 2_000)
+    var secret = entry(long, session: "b", project: "Projekt Adler")
+    secret.openItems = "Rest vertraulich"
+    let deleted = try store.upsert(secret)
     try store.delete(deleted.id)
 
     #expect(try store.list() == [kept])
@@ -99,7 +123,10 @@ func manuelleEintraegeBleibenGetrennt(sessionID: String?) throws {
     #expect(marker.deletedAt != nil)
     #expect(marker.isEditedByHand)
     #expect([marker.project, marker.summary, marker.openItems] == ["", "", ""])
-    #expect(try Data(contentsOf: diary.file).range(of: Data("streng geheim".utf8)) == nil)
+    let bytes = try Data(contentsOf: diary.file)
+    for text in [secret.project, "streng geheim", secret.openItems] {
+        #expect(bytes.range(of: Data(text.utf8)) == nil)
+    }
     #expect(throws: StoreError.notFound(deleted.id)) { try store.delete(deleted.id) }
     #expect(throws: StoreError.notFound(deleted.id)) { try store.update(deleted) }
 }
@@ -184,6 +211,44 @@ private func writeInChildProcess(_ name: String, waitingFor other: String, folde
     let error = #expect(throws: StoreError.newerSchema(2)) { try diary.open() }
     #expect(error?.localizedDescription.contains("neueren Version") == true)
     #expect(try Data(contentsOf: diary.file) == before)
+}
+
+@Test func symlinkOhneZielWirdAbgelehnt() throws {
+    let diary = TemporaryDiary()
+    try FileManager.default.createDirectory(at: diary.folder, withIntermediateDirectories: true)
+    let target = diary.folder.appending(path: "ziel.sqlite")
+    try FileManager.default.createSymbolicLink(at: diary.file, withDestinationURL: target)
+
+    let error = #expect(throws: StoreError.missingLinkTarget(diary.file.path)) {
+        try diary.open()
+    }
+    #expect(error?.localizedDescription.contains(diary.file.path) == true)
+    #expect(!FileManager.default.fileExists(atPath: target.path))
+
+    try Store(url: target).upsert(entry("über den Symlink"))
+    #expect(try diary.open().list().map(\.summary) == ["über den Symlink"])
+}
+
+@Test func fremdeDatenbankWirdUnveraendertAbgelehnt() throws {
+    let diary = TemporaryDiary()
+    try FileManager.default.createDirectory(at: diary.folder, withIntermediateDirectories: true)
+    try DatabaseQueue(path: diary.file.path).write {
+        try $0.execute(sql: "CREATE TABLE fremd (x); INSERT INTO fremd VALUES (1)")
+    }
+    let before = try Data(contentsOf: diary.file)
+
+    let error = #expect(throws: StoreError.foreignDatabase(diary.file.path)) { try diary.open() }
+    #expect(error?.localizedDescription.contains("kein Tagebuch") == true)
+    #expect(try Data(contentsOf: diary.file) == before)
+}
+
+@Test func leereDateiWirdZumTagebuch() throws {
+    let diary = TemporaryDiary()
+    try FileManager.default.createDirectory(at: diary.folder, withIntermediateDirectories: true)
+    try Data().write(to: diary.file)
+    let store = try diary.open()
+    try store.upsert(entry())
+    #expect(try store.list().count == 1)
 }
 
 @Test(arguments: ["100 %", "l'été", "a_b", #"C:\neu"#, "\"x\"", "ÖFFNEN"])

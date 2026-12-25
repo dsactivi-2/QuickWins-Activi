@@ -4,14 +4,21 @@ import GRDB
 public enum StoreError: LocalizedError, Equatable {
     case newerSchema(Int)
     case notFound(UUID)
+    case missingLinkTarget(String)
+    case foreignDatabase(String)
 
     public var errorDescription: String? {
         switch self {
         case .newerSchema(let version):
             "Das Tagebuch stammt aus einer neueren Version von QuickWins (Schema \(version)). "
-                + "Bitte QuickWins aktualisieren. Die Datei wurde nicht verändert."
+                + "Bitte QuickWins aktualisieren. Die Einträge wurden nicht verändert."
         case .notFound(let id):
             "Es gibt keinen Eintrag mit der Kennung \(id)."
+        case .missingLinkTarget(let path):
+            "\(path) ist ein Symlink, dessen Ziel fehlt. Bitte den Symlink korrigieren oder löschen."
+        case .foreignDatabase(let path):
+            "\(path) ist kein Tagebuch von QuickWins, sondern eine andere SQLite-Datei. "
+                + "Sie wurde nicht verändert."
         }
     }
 }
@@ -38,16 +45,20 @@ public struct Store: Sendable {
             close(descriptor)
         } else if errno != EEXIST {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+        } else if !FileManager.default.fileExists(atPath: url.path) {
+            // Symlink ohne Ziel: SQLite würde das Ziel für andere lesbar anlegen.
+            throw StoreError.missingLinkTarget(url.path)
         }
 
         var configuration = Configuration()
         configuration.busyMode = .timeout(30)
         configuration.prepareDatabase { db in
-            // Gelöschter Inhalt soll nicht in freien Seiten der Datei stehen bleiben.
+            // Überschreibt gelöschten Inhalt in der Datei. Einzelne Bruchstücke können trotzdem
+            // stehen bleiben, erst nach VACUUM waren keine mehr messbar, siehe ADR 0003.
             try db.execute(sql: "PRAGMA secure_delete = ON")
         }
         database = try DatabaseQueue(path: url.path, configuration: configuration)
-        try database.write(Self.migrate)
+        try database.write { try Self.migrate($0, path: url.path) }
     }
 
     /// Weg der Automatik: legt an oder aktualisiert anhand von `source` und `sessionID`.
@@ -167,10 +178,13 @@ public struct Store: Sendable {
     }
 
     /// Läuft in einer Schreibtransaktion, damit nur ein Prozess das Schema anlegt.
-    private static func migrate(_ db: Database) throws {
+    private static func migrate(_ db: Database, path: String) throws {
         let version = try Int.fetchOne(db, sql: "PRAGMA user_version")!
         guard version <= schemaVersion else { throw StoreError.newerSchema(version) }
         guard version < schemaVersion else { return }
+        guard try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sqlite_master") == 0 else {
+            throw StoreError.foreignDatabase(path)
+        }
         try db.execute(
             sql: """
                 CREATE TABLE entry (

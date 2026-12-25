@@ -17,6 +17,8 @@ Datum: 25.12.2026. Status: vorgeschlagen, Denis gibt die neue Abhängigkeit mit 
 
 **Journal:** Es bleibt beim Rollback-Journal, der Voreinstellung von SQLite. GRDB empfiehlt für mehrere Prozesse WAL, sichert das Öffnen dann aber mit `NSFileCoordinator` ab, den es unter Linux nicht gibt. Ohne WAL ist das Tagebuch im Ruhezustand wirklich eine einzige Datei. Der Preis: Lesen und Schreiben warten kurz aufeinander, höchstens 30 Sekunden, danach meldet `Store` einen Fehler.
 
+**Gelöschter Inhalt:** `secure_delete` überschreibt ihn in der Datei, aber nicht lückenlos. Gemessen blieben bei gemischtem Löschen und Aktualisieren in 6 von 6.090 Fällen Bruchstücke gelöschter Einträge in den rohen Bytes, nach `VACUUM` keine. `Store` führt kein `VACUUM` aus. Ob es dazukommt, entscheidet Denis.
+
 **Folgen:**
 
 - Linux braucht `libsqlite3-dev` zum Bauen und `libsqlite3-0` zum Ausführen. Die CI installiert es, das Server-Abbild muss es später ebenfalls tun.
