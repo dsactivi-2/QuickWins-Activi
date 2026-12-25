@@ -76,4 +76,4 @@ Legt ein Treffer immer wieder den nächsten frei, hört der Filter nach zwei Dur
 
 ## Neue Muster
 
-Jedes Muster braucht einen Test mit künstlichem Wert und einen mit ähnlichem harmlosem Text. Testwerte entstehen erst im Test, sonst schlägt Gitleaks an. Neue ungünstige Eingaben gehören in den Zeittest (1 MB unter 2 Sekunden).
+Jedes Muster braucht einen Test mit künstlichem Wert und einen mit ähnlichem harmlosem Text. Testwerte entstehen erst im Test, sonst schlägt Gitleaks an. Neue ungünstige Eingaben gehören in den Zeittest (1 MB unter 5 Sekunden Rechenzeit).
