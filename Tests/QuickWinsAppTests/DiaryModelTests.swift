@@ -192,12 +192,34 @@ private func entry(
     let model = SampleData.model(SampleData.entries())
     for sample in [SampleData.model([]), SampleData.model([entry(date(1, 9))])] {
         let count = sample.days.count
+        model.searchText = "wetterstation"
         model.show(sample)
+        #expect(!model.isSearching)
         #expect(model.days.count == count)
         model.newEntry()
         let draft = try #require(model.draft)
         draft.summary = "Regal beschriftet"
         model.save(draft)
         #expect(model.currentDay?.entries.map(\.summary) == ["Regal beschriftet"])
+    }
+}
+
+@MainActor @Test func unlesbaresTagebuchBehaeltDenOffenenEntwurf() throws {
+    for isNew in [true, false] {
+        let model = SampleData.model([entry()])
+        if isNew { model.newEntry() } else { model.edit(entry()) }
+        let draft = try #require(model.draft)
+        draft.summary = "Darf nicht verloren gehen"
+
+        model.show(SampleData.unreadable())
+        model.save(draft)
+        #expect(model.draft === draft)
+        #expect(draft.summary == "Darf nicht verloren gehen")
+        #expect(draft.failure == SampleData.UnreadableFile().errorDescription)
+
+        model.show(SampleData.model([]))
+        model.save(draft)
+        #expect(model.draft == nil)
+        #expect(model.days.flatMap(\.entries).map(\.summary) == ["Darf nicht verloren gehen"])
     }
 }

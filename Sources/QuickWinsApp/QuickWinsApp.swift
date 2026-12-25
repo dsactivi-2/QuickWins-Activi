@@ -33,10 +33,7 @@ struct QuickWinsApp: App {
                     model.show(SampleData.model(SampleData.entries()))
                 }
                 Button("Leeres Tagebuch") { model.show(SampleData.model([])) }
-                Button("Tagebuch mit Fehler") {
-                    model.show(
-                        DiaryModel(load: { throw SampleData.UnreadableFile() }, store: { _ in }))
-                }
+                Button("Tagebuch mit Fehler") { model.show(SampleData.unreadable()) }
             }
         }
     }

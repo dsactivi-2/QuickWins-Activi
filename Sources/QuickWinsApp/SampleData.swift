@@ -31,6 +31,10 @@ enum SampleData {
         )
     }
 
+    static func unreadable() -> DiaryModel {
+        DiaryModel(load: { throw UnreadableFile() }, store: { _ in throw UnreadableFile() })
+    }
+
     static func entries(now: Date = Date(), calendar: Calendar = .current) -> [Entry] {
         func at(_ daysAgo: Int, _ hour: Int, _ minute: Int) -> Date {
             let day = calendar.date(byAdding: .day, value: -daysAgo, to: now) ?? now
