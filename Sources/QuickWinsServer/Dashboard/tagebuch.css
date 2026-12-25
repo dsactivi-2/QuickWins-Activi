@@ -416,6 +416,26 @@ button:focus-visible,
     border-radius: 9px;
 }
 
+/* Zwei Spalten, erst die linke von oben nach unten, dann die rechte. So bleibt die Reihenfolge des HTML. */
+@media (min-width: 960px) {
+    .columns {
+        columns: 2;
+        column-gap: 56px;
+    }
+
+    .columns > header,
+    .columns > .notice {
+        column-span: all;
+    }
+
+    /* Innenabstand statt Außenabstand, den ließe der Browser oben in der zweiten Spalte weg. */
+    .columns > section:not(.notice) {
+        break-inside: avoid;
+        margin-top: 0;
+        padding-top: 32px;
+    }
+}
+
 @media (max-width: 820px) {
     .entry {
         grid-template-columns: auto minmax(0, 1fr);

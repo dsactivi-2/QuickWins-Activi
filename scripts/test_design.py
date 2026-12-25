@@ -196,6 +196,14 @@ class DesignTests(unittest.TestCase):
             with self.subTest(path.name):
                 self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?i)https?:|//\w|@import")
 
+    def test_listenseiten_nutzen_breite_fenster(self):
+        for path in PAGES:
+            with self.subTest(path.name):
+                page = Page(path)
+                classes = [attrs.get("class", "").split() for _, attrs in page.tags]
+                lists = any("ledger" in names for names in classes)
+                self.assertEqual("columns" in page.all("main")[0]["class"].split(), lists)
+
     def test_seiten_sind_zugaenglich_aufgebaut(self):
         self.assertEqual(len(PAGES), 7)
         for path in PAGES:

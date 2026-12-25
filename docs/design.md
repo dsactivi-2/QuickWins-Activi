@@ -30,7 +30,7 @@ App und Dashboard sehen aus wie aus einem Guss: Weiß, Grau und ein Dunkelblau, 
 
 ## Activi-Zeichen
 
-Das „A“ aus zwei Balken steht einfarbig im Akzent neben „Tagebuch“ und im leeren Tagebuch. Es ist reine Zierde und für VoiceOver verborgen. Das Zeichen gehört Activi und fällt nicht unter die Lizenz dieses Projekts.
+Das „A“ aus zwei Balken steht einfarbig im Akzent neben „Tagebuch“ und im leeren Tagebuch. Es ist reine Zierde und für VoiceOver verborgen. Es ist das Logo von Activi und fällt nicht unter die Lizenz dieses Projekts.
 
 ## Ansichten
 
@@ -38,7 +38,7 @@ Das „A“ aus zwei Balken steht einfarbig im Akzent neben „Tagebuch“ und i
 - **Aufbau der App:** links Zeichen, „Neuer Eintrag“ und Tage mit der Zahl ihrer Einträge, in der Mitte Suche und Einträge, rechts „Noch offen“. Bis 900 Punkte Fensterbreite steht „Noch offen“ unter den Einträgen. Ohne offene Punkte entfällt der Bereich.
 - **„Noch offen“** zeigt die offenen Punkte der gezeigten Einträge mit ihrem Projekt, bei der Suche die der Treffer. Die Kästchen sind nur Anzeige und für VoiceOver und Tastatur nicht da.
 - **Fenster:** ohne eigene Titelleiste, die Fensterknöpfe stehen auf der Seitenleiste.
-- **Dashboard:** Kopfleiste mit Zeichen und Navigation, darunter der Inhalt. `index.html`, `eintraege.html`, `geraete.html`, `abgleich.html`, dazu die Zustände `leer.html`, `keine-treffer.html` und `fehler.html`.
+- **Dashboard:** Kopfleiste mit Zeichen und Navigation, darunter der Inhalt. Übersicht, Geräte und Abgleich stehen ab 960 Pixeln Breite in zwei Spalten, erst links von oben nach unten, dann rechts. `index.html`, `eintraege.html`, `geraete.html`, `abgleich.html`, dazu die Zustände `leer.html`, `keine-treffer.html` und `fehler.html`.
 
 ## Tastatur in der App
 

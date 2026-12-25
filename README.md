@@ -6,7 +6,7 @@ Arbeitstagebuch, das sich aus Sitzungen mit Claude Code, Codex, Hermes und Pi se
 
 `swift run QuickWinsApp` öffnet das Beispiel-Tagebuch auf dem Mac. Die Dashboard-Vorlage liegt unter `Sources/QuickWinsServer/Dashboard/`, `index.html` lässt sich direkt im Browser öffnen.
 
-Das Activi-Zeichen, das „A“ aus zwei Balken, ist ein Markenzeichen von Activi und fällt nicht unter die Lizenz dieses Projekts.
+Das Activi-Zeichen, das „A“ aus zwei Balken, ist das Logo von Activi und fällt nicht unter die Lizenz dieses Projekts.
 
 ## Main-Schutz einschalten
 
