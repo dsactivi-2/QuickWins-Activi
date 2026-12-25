@@ -36,7 +36,7 @@ Der Umweg über einen Auftrag ist nötig, weil Claude Code einem Hook aus einem 
 
 ## Transkripte lesen
 
-Je Programm gibt es eine Umsetzung von `TranscriptReader`. Sie liefert eine `Session` und daneben die Zahl der übersprungenen Zeilen. Gelesen wird zeilenweise. Zeilen über 16 MiB werden verworfen und mitgezählt. Ab etwa 4 MB je Zeile kann der Speicherbedarf unter macOS fast mit der Dateigröße wachsen, weil das System freigegebenen Speicher zurückhält. Echte Zeilen lagen bei höchstens 1,5 MB.
+Je Programm gibt es eine Umsetzung von `TranscriptReader`. Sie liefert eine `Session` und daneben die Zahl der übersprungenen Zeilen. Der Inhalt der `Session` ist ungefiltert: Vor dem Speichern, Loggen oder Senden muss alles daraus durch den Secret-Filter, auch der Projektname. Gelesen wird zeilenweise. Zeilen über 16 MiB werden verworfen und mitgezählt. Ab etwa 4 MB je Zeile kann der Speicherbedarf unter macOS fast mit der Dateigröße wachsen, weil das System freigegebenen Speicher zurückhält. Echte Zeilen lagen bei höchstens 1,5 MB.
 
 `ClaudeCodeReader` übernimmt nur Text, den der Nutzer an den Assistenten schreibt, und dessen Antworten:
 

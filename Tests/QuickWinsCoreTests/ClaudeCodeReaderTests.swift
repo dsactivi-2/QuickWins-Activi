@@ -26,8 +26,8 @@ private func userLine(_ text: String, cwd: String = "/w/demo") -> String {
 
 /// Text der einzigen Nutzernachricht oder `nil`, wenn nichts übrig bleibt.
 private func userText(_ text: String) throws -> String? {
-    let line = userLine(text.replacingOccurrences(of: "\n", with: "\\n"))
-    return try read(line).session.messages.first?.text
+    let json = String(decoding: try JSONEncoder().encode(text), as: UTF8.self)
+    return try read(userLine(String(json.dropFirst().dropLast()))).session.messages.first?.text
 }
 
 private func project(cwd: String) throws -> String {
@@ -75,6 +75,21 @@ func systembloeckeVerschwindenAmRand(tag: String) throws {
 }
 
 @Test(arguments: [
+    // Windows-Zeilenumbruch, in Swift ein einziges Zeichen
+    ("Frage\r\n<system-reminder>x</system-reminder>", "Frage"),
+    // Das Ende-Tag liegt hinter dem schon entfernten Teil.
+    (
+        "Frage\n<system-reminder>a\n<bash-input>b</system-reminder></bash-input>",
+        "Frage\n<system-reminder>a"
+    ),
+    // Ein fremdes Ende-Tag schließt den Block nicht.
+    ("<system-reminder>a</bash-input>\nb</system-reminder>\nFrage", "Frage"),
+])
+func systembloeckeInGrenzfaellen(text: String, expected: String) throws {
+    #expect(try userText(text) == expected)
+}
+
+@Test(arguments: [
     "Was bedeutet <system-reminder>?",
     "Im Text steht <system-reminder>x</system-reminder>",
     "Erst\n<system-reminder>x</system-reminder>\ndann mehr",
@@ -119,6 +134,13 @@ private let longMessages = [
     "ohne Ende": (
         "Frage" + String(repeating: "\n<system-reminder>", count: 8_000),
         "Frage" + String(repeating: "\n<system-reminder>", count: 8_000)
+    ),
+    // Alle Start-Tags teilen sich ein Ende-Tag, dem viele Leerzeilen folgen.
+    "gemeinsames Ende": (
+        "Frage" + String(repeating: "\n<system-reminder>", count: 60_000) + "</system-reminder>"
+            + String(repeating: "\n", count: 60_000) + "danach",
+        "Frage" + String(repeating: "\n<system-reminder>", count: 60_000) + "</system-reminder>"
+            + String(repeating: "\n", count: 60_000) + "danach"
     ),
 ]
 
@@ -176,6 +198,7 @@ func wartendeNachrichtNurVomNutzer(fields: String, isFromUser: Bool) throws {
     #expect(try project(cwd: "/w/demo/.claude/worktrees/a/Sources/Kern") == "demo")
     #expect(try project(cwd: "/w/demo/Sources") == "Sources")
     #expect(try project(cwd: "") == "")
+    #expect(try project(cwd: "/.claude/worktrees/w") == "/")
 
     // Von Hand angelegte Worktrees verweisen über eine Datei `.git` auf das Repo.
     let links = [

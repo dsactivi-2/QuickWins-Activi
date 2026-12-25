@@ -7,6 +7,8 @@ public protocol TranscriptReader: Sendable {
 }
 
 public struct TranscriptResult: Equatable, Sendable {
+    /// Ungefiltert, kann also Zugangsdaten enthalten. Alles daraus, auch `project`, muss durch den
+    /// Secret-Filter (#8), bevor es gespeichert, geloggt oder gesendet wird.
     public var session: Session
     /// Zeilen, die kaputt, unbekannt oder zu lang waren.
     public var skippedLines: Int

@@ -55,7 +55,8 @@ private func projectName(_ folder: URL) -> String {
     // Von Claude Code angelegt. Der Pfad genügt, denn der Worktree ist oft schon gelöscht.
     if let range = folder.path.range(of: "/.claude/worktrees/") {
         let repo = String(folder.path[..<range.lowerBound])
-        return projectName(URL(fileURLWithPath: repo, isDirectory: true))
+        // Ein leerer Pfad stünde sonst für den Ordner des laufenden Prozesses.
+        return projectName(URL(fileURLWithPath: repo.isEmpty ? "/" : repo, isDirectory: true))
     }
     // Von Hand angelegt: `.git` ist eine Datei mit „gitdir: <repo>/.git/worktrees/<name>“.
     var root = folder
@@ -255,7 +256,7 @@ private func withoutSystemBlocks(_ raw: String) -> String {
         }
         onlyBlocksFrom[tag] = onlyBlocksAfter[end] == true
         // Der Block muss auf einer eigenen Zeile beginnen, sonst ist er ein Zitat.
-        if onlyBlocksFrom[tag], text[text.index(before: tags[tag].lowerBound)] == "\n" {
+        if onlyBlocksFrom[tag], text[text.index(before: tags[tag].lowerBound)].isNewline {
             let last = scalars[start..<tags[tag].lowerBound].lastIndex { !spaces.contains($0) }
             stop = last.map(scalars.index(after:)) ?? start
         }
