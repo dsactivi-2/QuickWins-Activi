@@ -9,7 +9,8 @@ import Testing
         source: .claudeCode,
         sessionID: "abc",
         project: "demo",
-        summary: "Größe geändert"
+        summary: "Größe geändert",
+        isEditedByHand: true
     )
     let copy = try JSONDecoder().decode(Entry.self, from: JSONEncoder().encode(entry))
     #expect(copy == entry)

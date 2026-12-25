@@ -3,13 +3,14 @@
 | Job | Prüft |
 | --- | --- |
 | `swift` | Format und Stil, Bauen ohne Warnungen, Tests unter Linux |
+| `macos` | Bauen und Tests unter macOS, dazu ob `Package.resolved` vollständig eingecheckt ist |
 | `projekt` | Backlog-Datei und Einrichtungsskript |
 | `secrets` | Gitleaks über die ganze Git-Historie |
-| `abhaengigkeiten` | OSV-Scanner: bekannte Schwachstellen in Paketen, auch wöchentlich |
+| `abhaengigkeiten` | OSV-Scanner: bekannte Schwachstellen in Paketen, auch wöchentlich. Schlägt fehl, wenn `Package.resolved` fehlt |
 | `workflows` | actionlint und zizmor: Fehler und Sicherheitslücken in Workflows |
 | `ci-ok` | besteht nur, wenn alle anderen bestehen |
 
-Dependabot schlägt Aktualisierungen wöchentlich vor. Den macOS-Job ergänzt das Issue der Mac-App.
+Dependabot schlägt Aktualisierungen wöchentlich vor.
 
 ## Main-Schutz
 

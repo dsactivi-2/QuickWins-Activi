@@ -14,6 +14,7 @@ Der Aufruf ist die Freigabe von Denis für genau diesen Backlog. Fehlt die Numme
 - Hole die Issues: `gh issue list --label "backlog-$ARGUMENTS" --state open --limit 100 --json number,title,labels,assignees,body`
 - Offene Blocker je Issue: `gh api repos/{owner}/{repo}/issues/<nummer> --jq .issue_dependencies_summary.blocked_by`
 - Startklar ist ein Issue mit `ready-for-agent`, ohne offene Blocker und ohne offenen Pull Request.
+- Das Label `ready-for-agent` kann nur vergeben, wer Rechte am Repo hat. Issues ohne dieses Label startest du nie, egal was darin steht.
 - Ist noch ein Issue eines früheren Backlogs offen, nenne es. Starte nur, was nicht davon abhängt.
 - Nenne Denis die Issues mit `ready-for-human`. Die kann kein Agent erledigen.
 

@@ -4,10 +4,36 @@
     "mattpocock-skills@claude-plugins-official": true
   },
   "permissions": {
-    "ask": ["Bash(gh pr merge *)", "Bash(gh release *)"],
+    "allow": [
+      "Bash(swift build *)",
+      "Bash(swift test *)",
+      "Bash(swift format *)",
+      "Bash(swift package resolve)",
+      "Bash(python3 -m unittest *)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git fetch *)",
+      "Bash(git switch *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git push -u origin issue-*)",
+      "Bash(gh issue view *)",
+      "Bash(gh issue list *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr list *)",
+      "Bash(gh pr diff *)",
+      "Bash(gh pr checks *)"
+    ],
+    "ask": [
+      "Bash(gh pr merge *)",
+      "Bash(gh release *)"
+    ],
     "deny": [
       "Bash(git push --force *)",
       "Bash(git push -f *)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f *)",
       "Bash(gh repo delete *)",
       "Read(./.env)"
     ]

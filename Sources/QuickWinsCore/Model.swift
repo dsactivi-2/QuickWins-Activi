@@ -17,7 +17,7 @@ public enum Source: String, Codable, Sendable, CaseIterable {
 public struct Entry: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var createdAt: Date
-    /// Grundlage für den Abgleich zwischen Geräten.
+    /// Nur zur Anzeige. Der Abgleich nutzt fortlaufende Nummern, weil Uhren falsch gehen können.
     public var updatedAt: Date
     /// Gelöschte Einträge bleiben als Markierung, damit der Abgleich sie nicht zurückholt.
     public var deletedAt: Date?
@@ -27,6 +27,8 @@ public struct Entry: Codable, Equatable, Identifiable, Sendable {
     public var project: String
     public var summary: String
     public var openItems: String
+    /// Von einem Menschen geändert oder gelöscht. Die Automatik fasst den Eintrag dann nicht mehr an.
+    public var isEditedByHand: Bool
 
     public init(
         id: UUID = UUID(),
@@ -37,7 +39,8 @@ public struct Entry: Codable, Equatable, Identifiable, Sendable {
         sessionID: String? = nil,
         project: String,
         summary: String,
-        openItems: String = ""
+        openItems: String = "",
+        isEditedByHand: Bool = false
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -48,6 +51,7 @@ public struct Entry: Codable, Equatable, Identifiable, Sendable {
         self.project = project
         self.summary = summary
         self.openItems = openItems
+        self.isEditedByHand = isEditedByHand
     }
 }
 

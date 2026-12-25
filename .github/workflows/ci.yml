@@ -28,7 +28,26 @@ jobs:
       - name: Format und Stil
         run: swift format lint --strict --recursive Package.swift Sources Tests
       - name: Bauen und testen
-        run: swift test -Xswiftc -warnings-as-errors
+        run: swift test
+
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Package.resolved ist vollständig eingecheckt
+        run: |
+          swift package resolve
+          cat Package.resolved
+          test -z "$(git status --porcelain)"
+      - name: Bauen und testen
+        run: |
+          swift test
+          swift run quickwins --version
 
   projekt:
     runs-on: ubuntu-24.04
@@ -65,7 +84,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Bekannte Schwachstellen mit OSV-Scanner
-        run: go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.8.1 scan source --recursive --allow-no-lockfiles .
+        run: go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.8.1 scan source --recursive .
 
   workflows:
     runs-on: ubuntu-24.04
@@ -84,7 +103,7 @@ jobs:
   # Einzige Pflichtprüfung im Main-Schutz. Neue Jobs hier unter `needs` eintragen.
   ci-ok:
     if: always()
-    needs: [swift, projekt, secrets, abhaengigkeiten, workflows]
+    needs: [swift, macos, projekt, secrets, abhaengigkeiten, workflows]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

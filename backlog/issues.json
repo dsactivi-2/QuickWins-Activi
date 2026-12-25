@@ -7,15 +7,17 @@
     "ziel": "Einträge überstehen Neustarts und gehen auch dann nicht verloren, wenn mehrere Agenten gleichzeitig schreiben. Ein Tagebuch ist genau eine SQLite-Datei. So bekommt später jede Person eine eigene Datei.",
     "vertrag": [
       "Typ `Store` in `QuickWinsCore`, läuft auf macOS und Linux",
-      "`upsert` legt an oder aktualisiert anhand von `source` und `sessionID`",
-      "`get`, `update`, `delete`. Löschen setzt `deletedAt` und leert den Inhalt",
+      "`upsert` legt an oder aktualisiert anhand von `source` und `sessionID`. Es ist der Weg der Automatik und lässt Einträge mit `isEditedByHand` oder `deletedAt` unverändert",
+      "`get`, `update`, `delete`. Beide setzen `isEditedByHand`. Löschen setzt `deletedAt` und leert den Inhalt",
       "`list` filtert nach Zeitraum, Projekt, Quelle und Text, neueste zuerst",
-      "`changes(since:)` liefert geänderte und gelöschte Einträge für den späteren Abgleich",
+      "Jede Änderung bekommt im selben Schreibvorgang eine fortlaufende Nummer. `changes(since:)` liefert geänderte und gelöschte Einträge ab einer Nummer, nicht ab einer Uhrzeit",
       "Nutzt `Entry` unverändert. SQLite-Anbindung vorher auf macOS und Linux prüfen, z. B. GRDB, und die Wahl als ADR festhalten"
     ],
     "kriterien": [
       "Zweimal dieselbe `sessionID` je Quelle ergibt einen Eintrag, der aktualisiert wurde",
       "Manuelle Einträge ohne `sessionID` überschreiben sich nie gegenseitig",
+      "Ein von Hand geänderter Eintrag bleibt nach `upsert` derselben Sitzung unverändert, ein gelöschter bleibt gelöscht",
+      "Eine Änderung mit zurückgestellter Uhr erscheint trotzdem in `changes(since:)`",
       "Zwei Prozesse mit je 100 Schreibvorgängen verlieren keinen Eintrag",
       "Gelöschte Einträge erscheinen in keiner Liste, aber in `changes(since:)`",
       "Datei und Ordner werden nur für den eigenen Benutzer lesbar angelegt (0600 und 0700)",
@@ -92,7 +94,8 @@
       "Das Dashboard ist bei 360 und 1440 Pixel Breite nutzbar, ohne waagerechtes Scrollen",
       "Heller und dunkler Modus folgen dem System",
       "Verwendete Schriften liegen im Repo und haben eine passende Lizenz",
-      "Oberfläche vollständig auf Deutsch"
+      "Oberfläche vollständig auf Deutsch",
+      "Der macOS-Job der CI baut die SwiftUI-Ansichten"
     ],
     "nicht_enthalten": [
       "Anbindung an echte Daten",
@@ -147,7 +150,7 @@
     ],
     "ziel": "Menschen und Hooks nutzen das Tagebuch im Terminal. Jeder andere Weg ins Tagebuch folgt denselben Regeln.",
     "vertrag": [
-      "Befehle `add`, `list`, `show`, `edit`, `delete`, mit Apples `swift-argument-parser`",
+      "Befehle `add`, `list`, `show`, `edit`, `delete`, je eine Datei und eine Zeile in `QuickWins.swift`",
       "Schreibt nur gefiltert: erst `redact`, dann `Store`",
       "Speicherort: macOS unter `~/Library/Application Support/quickwins-activi/`, Linux nach XDG, änderbar mit `QUICKWINS_DB`"
     ],
@@ -213,7 +216,7 @@
       "Löschen fragt vorher nach",
       "Die Liste bleibt mit 10.000 Einträgen flüssig",
       "Vollständig mit Tastatur und VoiceOver bedienbar",
-      "Ein macOS-Job in der CI baut die `.app` und prüft den Start. Er ist an `ci-ok` angebunden",
+      "Der macOS-Job der CI baut auch die `.app` und prüft den Start",
       "CodeQL prüft den Swift-Code und ist ebenfalls angebunden",
       "Kleinste unterstützte macOS-Version ist festgelegt und dokumentiert",
       "App-Icon ist eigenständig"
@@ -232,7 +235,7 @@
     ],
     "ziel": "Das Tagebuch lässt sich sichern und vollständig zurückholen, auch auf einem anderen Rechner.",
     "vertrag": [
-      "Befehle `backup`, `restore` und `export`",
+      "Befehle `backup`, `restore` und `export`, je eine Datei und eine Zeile in `QuickWins.swift`",
       "Export als JSON und als Markdown"
     ],
     "kriterien": [
@@ -256,7 +259,7 @@
     ],
     "ziel": "Jedes MCP-fähige Programm kann Einträge anlegen und finden. Das ist die gemeinsame Grundlage aller Plugins.",
     "vertrag": [
-      "Befehl `quickwins mcp` über stdio, mit dem offiziellen Swift-SDK",
+      "Befehl `quickwins mcp` über stdio, mit dem offiziellen Swift-SDK, eine Datei und eine Zeile in `QuickWins.swift`",
       "Tools `diary_add`, `diary_list`, `diary_search`",
       "Kein Tool zum Löschen"
     ],
@@ -292,7 +295,7 @@
       "Die Verarbeitung läuft weiter, wenn Claude Code beendet ist",
       "Fehlgeschlagene Aufträge werden begrenzt wiederholt und gehen auch bei einem Neustart nicht verloren",
       "Zwei gleichzeitige Verarbeiter erzeugen keinen doppelten Eintrag",
-      "Wird eine Sitzung fortgesetzt, aktualisiert sich ihr Eintrag",
+      "Wird eine Sitzung fortgesetzt, aktualisiert sich ihr Eintrag. Von Hand geänderte und gelöschte Einträge bleiben, wie sie sind",
       "Projekte lassen sich ausschließen, das gilt vor jedem Lesen des Transkripts",
       "Fehlt `quickwins` oder ist der Hook defekt, endet Claude Code trotzdem normal",
       "`quickwins status` zeigt wartende und fehlgeschlagene Aufträge",
@@ -415,7 +418,7 @@
     "vertrag": [
       "Abgleich in `QuickWinsCore`, genutzt von App und Befehl `quickwins sync`",
       "Jede Seite schickt nur Änderungen seit dem letzten Abgleich",
-      "Bei gleichzeitiger Änderung gilt die neuere Fassung, die ältere bleibt als Konfliktkopie erhalten"
+      "Bei gleichzeitiger Änderung gilt die Fassung, die zuerst beim Server ankam. Die andere bleibt als Konfliktkopie erhalten. Uhrzeiten entscheiden nie"
     ],
     "kriterien": [
       "Ausgeschaltet, bis du einen Server einträgst. Vorher verlässt nichts den Mac",
