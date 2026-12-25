@@ -223,8 +223,13 @@ private func restrictPermissions(_ path: String) throws {
     let file = URL(filePath: path).resolvingSymlinksInPath().path
     for name in [file, file + "-journal", file + "-wal", file + "-shm"] {
         var info = stat()
-        if stat(name, &info) != 0 {
+        if lstat(name, &info) != 0 {
             if errno == ENOENT, name != file { continue }
+        } else if name != file, info.st_mode & S_IFMT != S_IFREG {
+            // Symlink, Ordner und Ähnliches: chmod träfe etwas Fremdes, SQLite nutzt sie nicht.
+            // shortcut: Ein Tausch zwischen Prüfen und chmod bleibt möglich, braucht aber Schreibrecht
+            // im Ordner. Dürfen das je andere Benutzer, fchmodat mit AT_SYMLINK_NOFOLLOW prüfen.
+            continue
         } else if info.st_mode & 0o7777 == 0o600 || chmod(name, 0o600) == 0 {
             continue
         }

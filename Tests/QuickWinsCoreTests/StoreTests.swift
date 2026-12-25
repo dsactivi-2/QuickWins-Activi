@@ -228,6 +228,35 @@ private func writeInChildProcess(_ name: String, waitingFor other: String, folde
     #expect(try store.list().count == 1)
 }
 
+// Mit Inhalt lehnt SQLite einen Symlink bei -journal und -wal schon selbst ab.
+@Test(arguments: [("-journal", ""), ("-wal", ""), ("-shm", ""), ("-shm", "fremder Inhalt")])
+func symlinkStattNebendateiLaesstDasZielUnveraendert(suffix: String, content: String) throws {
+    let diary = TemporaryDiary()
+    try diary.open().upsert(entry())
+    let foreign = diary.folder.appending(path: "fremd.txt")
+    try Data(content.utf8).write(to: foreign)
+    try makeReadableForOthers(foreign)
+    try FileManager.default.createSymbolicLink(
+        atPath: diary.file.path + suffix, withDestinationPath: foreign.path)
+    try makeReadableForOthers(diary.file)
+
+    #expect(try diary.open().list().count == 1)
+    #expect(try permissions(diary.file.path) == 0o600)
+    #expect(try permissions(foreign.path) == 0o644)
+    #expect(try Data(contentsOf: foreign) == Data(content.utf8))
+}
+
+@Test func ordnerStattNebendateiBehaeltSeineRechte() throws {
+    let diary = TemporaryDiary()
+    try diary.open().upsert(entry())
+    let folder = diary.file.path + "-shm"
+    try FileManager.default.createDirectory(
+        atPath: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o755])
+
+    #expect(try diary.open().list().count == 1)
+    #expect(try permissions(folder) == 0o755)
+}
+
 @Test func passendeRechteWerdenNichtNeuGesetzt() throws {
     let diary = TemporaryDiary()
     try diary.open().upsert(entry())
