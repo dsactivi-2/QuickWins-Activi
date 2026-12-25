@@ -185,32 +185,15 @@ public struct Store: Sendable {
         let identifier = try Int.fetchOne(db, sql: "PRAGMA application_id")!
         let version = try Int.fetchOne(db, sql: "PRAGMA user_version")!
         let objects = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sqlite_master")!
-        let hasEntryTable =
-            try Int.fetchOne(
-                db,
-                sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'entry'"
-            )! == 1
-        // Die frühere Fassung dieses Speichers schrieb noch keine Kennung in den Dateikopf.
-        let earlierDiary = identifier == 0 && version == schemaVersion && hasEntryTable
-        // Leer wird neu. Mit unserer Kennung, Version und Tabelle ist es unser Tagebuch.
-        let newDiary =
-            version == 0 && objects == 0 && (identifier == 0 || identifier == applicationID)
-        let currentDiary = identifier == applicationID && version == schemaVersion && hasEntryTable
-        if identifier == applicationID, version > schemaVersion {
-            throw StoreError.newerSchema(version)
-        }
-        guard newDiary || earlierDiary || currentDiary else {
-            throw StoreError.foreignDatabase(path)
-        }
+        let hasIdentifier = identifier == applicationID
+        if hasIdentifier, version > schemaVersion { throw StoreError.newerSchema(version) }
+        let isEmpty = version == 0 && objects == 0 && (identifier == 0 || hasIdentifier)
+        let isDiary = try hasIdentifier && version == schemaVersion && db.tableExists("entry")
+        guard isEmpty || isDiary else { throw StoreError.foreignDatabase(path) }
         // Erst hier: An abgelehnten Dateien ändert QuickWins weder Inhalt noch Rechte. SQLite selbst
         // kann beim Öffnen nach einem Absturz aufräumen und dabei Datei und Nebendateien ändern.
         try restrictPermissions(path)
-        if earlierDiary {
-            // Tabelle und Version stimmen schon, es fehlt nur die Kennung.
-            try db.execute(sql: "PRAGMA application_id = \(applicationID)")
-            return
-        }
-        guard version < schemaVersion else { return }
+        guard isEmpty else { return }
         try db.execute(
             sql: """
                 CREATE TABLE entry (

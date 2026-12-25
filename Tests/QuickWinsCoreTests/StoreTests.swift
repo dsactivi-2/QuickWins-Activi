@@ -324,23 +324,46 @@ private func statusChange(_ file: URL) throws -> [Int] {
     #expect(try diary.open().list().count == 1)
 }
 
-@Test func frueheresTagebuchOhneKennungBekommtSieBeimOeffnen() throws {
+@Test func dateiOhneKennungWirdAuchMitTabelleEntryAbgelehnt() throws {
     let diary = TemporaryDiary()
-    let original = try diary.open().upsert(entry("vorher", session: "s"))
+    try diary.open().upsert(entry())
     try DatabaseQueue(path: diary.file.path).writeWithoutTransaction {
         try $0.execute(sql: "PRAGMA application_id = 0")
+        #expect(try Int.fetchOne($0, sql: "PRAGMA user_version") == 1)
     }
     try makeReadableForOthers(diary.file)
+    let before = try Data(contentsOf: diary.file)
 
-    let store = try diary.open()
-    #expect(try store.list() == [original])
-    let applicationID = try DatabaseQueue(path: diary.file.path).read {
-        try Int.fetchOne($0, sql: "PRAGMA application_id")
+    #expect(throws: StoreError.foreignDatabase(diary.file.path)) { try diary.open() }
+    #expect(try Data(contentsOf: diary.file) == before)
+    #expect(try permissions(diary.file.path) == 0o644)
+}
+
+@Test func abgebrochenesAnlegenLaesstSichWiederholen() async throws {
+    let diary = TemporaryDiary()
+    try FileManager.default.createDirectory(at: diary.folder, withIntermediateDirectories: true)
+    let path = diary.file.path
+    await #expect(processExitsWith: .signal(SIGKILL)) { [path = path as String] in
+        try DatabaseQueue(path: path).write { db in
+            // Mit diesen zwei Werten landen Seiten schon vor dem Abbruch in der Datei.
+            try db.execute(
+                sql: """
+                    PRAGMA cache_size = 1;
+                    PRAGMA cache_spill = 1;
+                    CREATE TABLE entry (x);
+                    PRAGMA application_id = 1364674894;
+                    PRAGMA user_version = 1;
+                    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+                    INSERT INTO entry SELECT randomblob(4000) FROM n;
+                    """)
+            kill(getpid(), SIGKILL)
+        }
     }
-    #expect(applicationID == 0x5157_494E)
-    #expect(try permissions(diary.file.path) == 0o600)
-    try store.upsert(entry("nachher", session: "t"))
-    #expect(try diary.open().list().count == 2)
+    #expect(try !Data(contentsOf: diary.file).isEmpty)
+    #expect(FileManager.default.fileExists(atPath: path + "-journal"))
+
+    try diary.open().upsert(entry())
+    #expect(try diary.open().list().count == 1)
 }
 
 @Test(arguments: [
@@ -367,10 +390,16 @@ func fremdeDatenbankWirdUnveraendertAbgelehnt(sql: String) throws {
     #expect(try permissions(diary.file.path) == 0o644)
 }
 
-@Test func leereDateiWirdZumTagebuch() throws {
+@Test(arguments: [false, true])
+func leereDateiWirdZumTagebuch(withIdentifier: Bool) throws {
     let diary = TemporaryDiary()
     try FileManager.default.createDirectory(at: diary.folder, withIntermediateDirectories: true)
     try Data().write(to: diary.file)
+    if withIdentifier {
+        try DatabaseQueue(path: diary.file.path).writeWithoutTransaction {
+            try $0.execute(sql: "PRAGMA application_id = 1364674894")
+        }
+    }
     try makeReadableForOthers(diary.file)
     let store = try diary.open()
     #expect(try permissions(diary.file.path) == 0o600)
