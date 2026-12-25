@@ -183,6 +183,18 @@ class DesignTests(unittest.TestCase):
                     value = contrast(css_colors()[front][index], css_colors()[back][index])
                     self.assertGreaterEqual(value, 4.5)
 
+    def test_nur_figtree_liegt_bei(self):
+        for folder, kind in (
+            (DASHBOARD / "schriften", "woff2"),
+            (ROOT / "Sources/QuickWinsApp/Fonts", "ttf"),
+        ):
+            with self.subTest(folder.name):
+                # Ohne Punktdateien wie .DS_Store.
+                self.assertEqual(
+                    {path.name for path in folder.glob("[!.]*")},
+                    {"Figtree-OFL.txt", f"Figtree-Regular.{kind}", f"Figtree-SemiBold.{kind}"},
+                )
+
     def test_schriften_und_lizenzen_liegen_bei(self):
         for file in re.findall(r"""url\(\s*["']?([^"')\s]+)""", CSS):
             self.assertTrue((DASHBOARD / file).is_file(), file)
