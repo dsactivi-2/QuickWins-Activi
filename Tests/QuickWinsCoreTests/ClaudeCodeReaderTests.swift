@@ -133,7 +133,7 @@ private func project(cwd: String) throws -> String {
 /// Höchster Speicherbedarf des Testprozesses in Byte.
 private func peakMemory() -> Int {
     var usage = rusage()
-    getrusage(RUSAGE_SELF, &usage)
+    getrusage(0, &usage)  // RUSAGE_SELF, die Konstante hat unter Linux einen anderen Typ
     #if canImport(Darwin)
         return usage.ru_maxrss
     #else
