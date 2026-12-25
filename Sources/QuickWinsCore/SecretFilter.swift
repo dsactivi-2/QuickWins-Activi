@@ -8,7 +8,7 @@ public func redact(_ text: String) -> String {
     // Eine Ersetzung kann einen neuen Treffer freilegen. Wiederholt wird, bis nichts mehr gefunden wird,
     // deshalb ändert zweimal filtern nichts. Übliche Texte brauchen höchstens drei Durchläufe. Mehr braucht nur
     // eine Kette, in der jeder Treffer den nächsten freilegt: Dann verschwinden ganze Zeilen, zuletzt alles.
-    while redactOnce(&bytes, scope: passes < 3 ? .match : passes < 4 ? .line : .text) {
+    while redactOnce(&bytes, scope: passes < 2 ? .match : passes < 3 ? .line : .text) {
         passes += 1
     }
     return passes > 0 ? String(decoding: bytes, as: UTF8.self) : text
@@ -60,6 +60,11 @@ private func lines(of ranges: [Range<Int>], in bytes: [UInt8]) -> [Range<Int>] {
     return lines
 }
 
+private let schemes: [StaticString] = ["bearer", "basic", "token", "bot", "apikey"]
+private let literals: [StaticString] = [
+    "true", "false", "null", "nil", "none", "undefined", "string", "str", "int", "bool", "boolean",
+    "number", "any", "include", "omit", "same-origin",
+]
 private let marker = Array("[ENTFERNT]".utf8)
 
 /// Eigenschaften eines Bytes. Nachschlagen in einer Tabelle ist auch im Debug-Build schnell.
@@ -590,8 +595,7 @@ extension Scanner {
     }
 
     private func schemeEnd(at i: Int) -> Int? {
-        for scheme in ["bearer", "basic", "token", "bot", "apikey"] as [StaticString]
-        where hasIgnoringCase(scheme, at: i) {
+        for scheme in schemes where hasIgnoringCase(scheme, at: i) {
             let end = i + scheme.utf8CodeUnitCount
             let next = gapEnd(from: end)
             return next > end ? next : nil
@@ -940,10 +944,9 @@ extension Scanner {
     private func isLiteral(_ range: Range<Int>) -> Bool {
         var end = range.upperBound
         while end > range.lowerBound, bytes[end - 1] == "?" || bytes[end - 1] == "!" { end -= 1 }
-        for word in [
-            "true", "false", "null", "nil", "none", "undefined", "string", "str", "int", "bool",
-            "boolean", "number", "any", "include", "omit", "same-origin",
-        ] as [StaticString]
+        // Die meisten Werte sind kürzer oder länger als jedes dieser Wörter.
+        guard (3...11).contains(end - range.lowerBound) else { return false }
+        for word in literals
         where end - range.lowerBound == word.utf8CodeUnitCount
             && hasIgnoringCase(word, at: range.lowerBound)
         { return true }

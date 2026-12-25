@@ -60,7 +60,7 @@ Die Formate stammen aus den Regeln von Gitleaks v8.30.1 und den Seiten der Anbie
 
 Dasselbe gilt für das Wort nach `Authorization: Bearer` und nach Schaltern: Aus `Nutze --token statt …` wird `Nutze --token [ENTFERNT] …`. Ohne Doppelpunkt oder Gleichheitszeichen bleibt der Satz stehen (`Das Passwort ist geändert`), ebenso leere Werte und Angaben wie `true`, `null` oder `string`.
 
-Legt ein Treffer immer wieder den nächsten frei, hört der Filter nach drei Durchläufen auf, einzelne Werte zu ersetzen: Dann verschwindet die ganze Zeile, ab dem fünften Durchlauf der ganze Text. Sonst ließe sich die Laufzeit mit einem konstruierten Text beliebig strecken. In 3 Millionen Zufallstexten waren höchstens drei Durchläufe nötig, der letzte davon nur zur Kontrolle.
+Legt ein Treffer immer wieder den nächsten frei, hört der Filter nach zwei Durchläufen auf, einzelne Werte zu ersetzen: Dann verschwindet die ganze Zeile, ab dem vierten Durchlauf der ganze Text. Sonst ließe sich die Laufzeit mit einem konstruierten Text beliebig strecken. In 3 Millionen Zufallstexten waren höchstens drei Durchläufe nötig, der letzte davon nur zur Kontrolle.
 
 ## Neue Muster
 
