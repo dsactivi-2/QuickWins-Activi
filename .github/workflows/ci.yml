@@ -29,9 +29,8 @@ jobs:
         run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev
       - name: Format und Stil
         run: swift format lint --strict --recursive Package.swift Sources Tests
-      # Der Speichertest misst den Höchststand des ganzen Prozesses; parallel laufende Tests verfälschen das Ergebnis.
       - name: Bauen und testen
-        run: swift test --no-parallel
+        run: swift test
 
   macos:
     runs-on: macos-26
@@ -49,8 +48,7 @@ jobs:
           test -z "$(git status --porcelain)"
       - name: Bauen und testen
         run: |
-          # Der Speichertest misst den Höchststand des ganzen Prozesses; parallel laufende Tests verfälschen das Ergebnis.
-          swift test --no-parallel
+          swift test
           swift run quickwins --version
 
   projekt:
