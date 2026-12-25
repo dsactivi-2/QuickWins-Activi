@@ -11,14 +11,14 @@ public enum StoreError: LocalizedError, Equatable {
         switch self {
         case .newerSchema(let version):
             "Das Tagebuch stammt aus einer neueren Version von QuickWins (Schema \(version)). "
-                + "Bitte QuickWins aktualisieren. Die Einträge wurden nicht verändert."
+                + "Bitte QuickWins aktualisieren. QuickWins hat nichts daran geändert."
         case .notFound(let id):
             "Es gibt keinen Eintrag mit der Kennung \(id)."
         case .missingLinkTarget(let path):
             "\(path) ist ein Symlink, dessen Ziel fehlt. Bitte den Symlink korrigieren oder löschen."
         case .foreignDatabase(let path):
             "\(path) ist kein Tagebuch von QuickWins, sondern eine andere SQLite-Datei. "
-                + "Sie wurde nicht verändert."
+                + "QuickWins hat nichts daran geändert."
         }
     }
 }
@@ -32,6 +32,8 @@ public struct Store: Sendable {
     }
 
     private static let schemaVersion = 1
+    /// Kennung im Dateikopf, "QWIN" in ASCII. Bleibt für immer gleich.
+    private static let applicationID = 0x5157_494E
     private let database: DatabaseQueue
 
     public init(url: URL) throws {
@@ -179,14 +181,17 @@ public struct Store: Sendable {
 
     /// Läuft in einer Schreibtransaktion, damit nur ein Prozess das Schema anlegt.
     private static func migrate(_ db: Database, path: String) throws {
+        let identifier = try Int.fetchOne(db, sql: "PRAGMA application_id")!
         let version = try Int.fetchOne(db, sql: "PRAGMA user_version")!
-        guard version <= schemaVersion else { throw StoreError.newerSchema(version) }
-        if version < schemaVersion,
-            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sqlite_master") != 0
-        {
-            throw StoreError.foreignDatabase(path)
+        if identifier != applicationID {
+            let objects = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sqlite_master")!
+            guard identifier == 0, version == 0, objects == 0 else {
+                throw StoreError.foreignDatabase(path)
+            }
         }
-        // Erst hier: Abgelehnte Dateien behalten ihre Rechte, geschrieben ist noch nichts.
+        guard version <= schemaVersion else { throw StoreError.newerSchema(version) }
+        // Erst hier: An abgelehnten Dateien ändert QuickWins weder Inhalt noch Rechte. SQLite kann
+        // beim Öffnen aber einen unterbrochenen Schreibvorgang zu Ende bringen.
         try restrictPermissions(path)
         guard version < schemaVersion else { return }
         try db.execute(
@@ -205,6 +210,7 @@ public struct Store: Sendable {
                     isEditedByHand INTEGER NOT NULL,
                     UNIQUE (source, sessionID)
                 );
+                PRAGMA application_id = \(applicationID);
                 PRAGMA user_version = \(schemaVersion);
                 """)
     }

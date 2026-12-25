@@ -41,8 +41,8 @@ Der Umweg über einen Auftrag ist nötig, weil Claude Code einem Hook aus einem 
 - **Automatik:** `upsert` erkennt den Eintrag an `source` und `sessionID` und fasst von Hand geänderte oder gelöschte Einträge nicht an.
 - **Von Hand:** `update` und `delete` setzen `isEditedByHand`. Gelöschte Einträge verlieren ihren Inhalt, die Zeile bleibt als Markierung.
 - **Lesen:** `get` und `list` zeigen keine gelöschten Einträge. `changes(since:)` liefert auch sie, sortiert nach Nummer.
-- **Rechte:** Die Tagebuchdatei bekommt 0600 (auch beim Öffnen einer vorhandenen Datei), neue Ordner 0700. Dateien, die `Store` ablehnt, behalten Inhalt und Rechte.
-- **Schema:** Die Version steht in `PRAGMA user_version`. Eine Datei mit neuerer Version und fremde SQLite-Dateien lehnt `Store` ab. Wer `Source` erweitert, erhöht die Schemaversion, weil ältere Programme die neue Quelle sonst nicht lesen können.
+- **Rechte:** Die Tagebuchdatei bekommt 0600 (auch beim Öffnen einer vorhandenen Datei), neue Ordner 0700. An Dateien, die `Store` ablehnt, ändert QuickWins weder Inhalt noch Rechte. SQLite kann beim Öffnen aber einen unterbrochenen Schreibvorgang zu Ende bringen, festgeschriebene Daten bleiben dabei erhalten.
+- **Schema:** Ein Tagebuch trägt in `PRAGMA application_id` die feste Kennung `0x5157494E` („QWIN“), die Version steht in `PRAGMA user_version`. Eine Datei mit neuerer Version und SQLite-Dateien ohne diese Kennung lehnt `Store` ab, nur eine leere Datei wird zum neuen Tagebuch. Wer `Source` erweitert, erhöht die Schemaversion, weil ältere Programme die neue Quelle sonst nicht lesen können.
 
 Die Wahl von GRDB und dem Journal begründet [ADR 0003](adr/0003-grdb-fuer-sqlite.md).
 

@@ -284,11 +284,29 @@ private func statusChange(_ file: URL) throws -> [Int] {
     #expect(try diary.open().list().map(\.summary) == ["über den Symlink"])
 }
 
-@Test func fremdeDatenbankWirdUnveraendertAbgelehnt() throws {
+@Test func neuesTagebuchTraegtDieKennung() throws {
+    let diary = TemporaryDiary()
+    try diary.open().upsert(entry())
+    // Fester Wert: Ändert er sich, lassen sich vorhandene Tagebücher nicht mehr öffnen.
+    let applicationID = try DatabaseQueue(path: diary.file.path).read {
+        try Int.fetchOne($0, sql: "PRAGMA application_id")
+    }
+    #expect(applicationID == 0x5157_494E)
+    #expect(try diary.open().list().count == 1)
+}
+
+@Test(arguments: [
+    "CREATE TABLE fremd (x)",
+    "CREATE TABLE fremd (x); PRAGMA user_version = 1",
+    "CREATE TABLE fremd (x); PRAGMA user_version = 7",
+    "PRAGMA user_version = 1",
+    "PRAGMA application_id = 1",
+])
+func fremdeDatenbankWirdUnveraendertAbgelehnt(sql: String) throws {
     let diary = TemporaryDiary()
     try FileManager.default.createDirectory(at: diary.folder, withIntermediateDirectories: true)
     try DatabaseQueue(path: diary.file.path).write {
-        try $0.execute(sql: "CREATE TABLE fremd (x); INSERT INTO fremd VALUES (1)")
+        try $0.execute(sql: sql)
     }
     try makeReadableForOthers(diary.file)
     let before = try Data(contentsOf: diary.file)
