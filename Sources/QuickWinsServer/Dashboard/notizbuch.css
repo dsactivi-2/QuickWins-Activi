@@ -163,6 +163,11 @@ h3 {
     background: var(--paper);
 }
 
+/* Muss mehr wiegen als `.cover a`, sonst steht helle Schrift auf hellem Papier. */
+.cover .skip {
+    color: var(--pen);
+}
+
 .skip:focus {
     top: 10px;
 }

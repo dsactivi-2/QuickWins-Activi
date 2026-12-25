@@ -61,7 +61,9 @@ private struct NotebookPage<Content: View>: View {
         ScrollView {
             // Eine LazyVStack schätzt die Höhe und baut den Eintrag im Fokus ab, „Ende“ und Tab
             // gingen dann fehl.
-            // shortcut: baut alle Einträge auf (1000 Treffer rund 1 s), bei mehr Treffern begrenzen.
+            // shortcut: baut alle Einträge auf (1000 Treffer 2 bis 4,4 s, 10.000 rund 37 s). Mit #15
+            // braucht es eine Obergrenze mit „Weitere anzeigen“, auch für Tage mit sehr vielen
+            // Einträgen, und eine kurze Verzögerung beim Tippen in der Suche.
             VStack(alignment: .leading, spacing: Theme.square * 1.5) {
                 VStack(alignment: .leading, spacing: Theme.square / 2) {
                     Text(title)
@@ -90,7 +92,7 @@ private struct NotebookPage<Content: View>: View {
 /// Blättert mit den Pfeiltasten und holt den Eintrag im Fokus ins Bild. SwiftUI kann unter macOS 14
 /// nur zu ganzen Einträgen springen, das Ende eines langen Eintrags wäre ohne Maus nicht erreichbar.
 @MainActor
-private final class PageScroller: ObservableObject {
+final class PageScroller: ObservableObject {
     /// Strecke je Taste, abhängig von der sichtbaren Höhe.
     static let steps: [KeyEquivalent: (CGFloat) -> CGFloat] = [
         .downArrow: { _ in Theme.square * 2 },
@@ -125,11 +127,13 @@ private final class PageScroller: ObservableObject {
 }
 
 /// Unsichtbare Ansicht, über die `PageScroller` die umgebende Bildlaufansicht findet.
-private struct ScrollProbe: NSViewRepresentable {
+struct ScrollProbe: NSViewRepresentable {
+    final class ProbeView: NSView {}
+
     let scroller: PageScroller
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
+        let view = ProbeView()
         view.setAccessibilityElement(false)
         scroller.view = view
         return view

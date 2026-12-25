@@ -71,6 +71,8 @@ private func entry(
     let model = DiaryModel(load: { throw Failure() }, store: { _ in })
     #expect(model.failure == "Festplatte voll")
     #expect(model.days.isEmpty)
+    model.newEntry()
+    #expect(model.draft == nil, "Ein neuer Eintrag ließe sich nicht sichern")
 
     model.load = { [entry()] }
     model.reload()
@@ -100,6 +102,28 @@ private func entry(
     model.edit(model.days[0].entries[0])
     model.save(try #require(model.draft))
     #expect(model.draft == nil)
+}
+
+@MainActor @Test func leerzeichenAmRandSindKeineAenderung() throws {
+    let item = entry(project: "demo ", summary: "Fertig\n", openItems: "Test")
+    let model = DiaryModel(
+        load: { [item] }, store: { _ in Issue.record("Es gab nichts zu speichern") })
+    model.edit(item)
+    var draft = try #require(model.draft)
+    draft.summary = " Fertig "
+    draft.openItems = "Test\n\n"
+    model.save(draft)
+    #expect(model.draft == nil)
+
+    // Jeder echte Text bleibt geschützt, auch ein einzelnes Zeichen oder ein Leerzeichen mittendrin.
+    for text in ["Fertig.", "Fer tig", ""] {
+        model.edit(item)
+        draft = try #require(model.draft)
+        draft.summary = text
+        model.cancelDraft()
+        #expect(draft.asksToDiscard, "Verwirft „\(text)“ ohne Rückfrage")
+        model.draft = nil
+    }
 }
 
 @MainActor @Test func fehlerBeimSichernBehaeltDenText() throws {

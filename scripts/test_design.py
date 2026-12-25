@@ -44,6 +44,20 @@ def swift_colors():
     }
 
 
+def cascade(selectors, name):
+    """Farbvariable, die unter den genannten Selektoren gewinnt: erst Gewicht, dann Reihenfolge."""
+    best, winner = 0, None
+    for rule, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"(?s)/\*.*?\*/", "", CSS)):
+        found = re.search(rf"(?:^|\s){name}: var\(--([\w-]+)\);", body)
+        for selector in map(str.strip, rule.split(",")):
+            if found and selector in selectors:
+                weight = 10 * len(re.findall(r"[.\[]", selector))
+                weight += len(re.findall(r"(?:^| )[a-z]", selector))
+                if weight >= best:
+                    best, winner = weight, found[1]
+    return winner
+
+
 def contrast(first, second):
     def luminance(color):
         channels = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
@@ -113,6 +127,21 @@ class DesignTests(unittest.TestCase):
         info = plistlib.loads((ROOT / "Sources/QuickWinsApp/Info.plist").read_bytes())
         self.assertEqual(info["CFBundleDevelopmentRegion"], "de")
         self.assertEqual(info["CFBundleLocalizations"], ["de"])
+
+    def test_links_im_deckel_sind_lesbar(self):
+        nav = ["a", ".cover a"]
+        links = {
+            "Sprunglink": [*nav, ".skip", ".cover .skip"],
+            "Navigation": nav,
+            "aktuelle Seite": [*nav, ".cover a[aria-current]"],
+        }
+        for name, selectors in links.items():
+            front = cascade(selectors, "color")
+            back = cascade(selectors, "background") or "cover"
+            for index, mode in enumerate(("hell", "dunkel")):
+                with self.subTest(f"{name}: {front} auf {back}, {mode}"):
+                    value = contrast(css_colors()[front][index], css_colors()[back][index])
+                    self.assertGreaterEqual(value, 4.5)
 
     def test_schriften_und_lizenzen_liegen_bei(self):
         for file in re.findall(r'url\("([^"]+)"\)', CSS):

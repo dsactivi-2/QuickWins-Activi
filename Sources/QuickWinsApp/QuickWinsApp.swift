@@ -21,6 +21,7 @@ struct QuickWinsApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Neuer Eintrag", action: model.newEntry).keyboardShortcut("n")
+                    .disabled(!model.canCreate)
             }
             CommandGroup(after: .textEditing) {
                 Button("Suchen") { isSearchFocused = true }.keyboardShortcut("f")

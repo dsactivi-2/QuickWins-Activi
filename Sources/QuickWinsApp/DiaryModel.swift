@@ -45,8 +45,11 @@ final class DiaryModel {
         }
     }
 
+    /// Ein unlesbares Tagebuch nimmt auch keinen neuen Eintrag an.
+    var canCreate: Bool { failure == nil }
+
     func newEntry() {
-        guard draft == nil else { return }
+        guard canCreate, draft == nil else { return }
         draft = EntryDraft(Entry(source: .manual, project: "", summary: ""), isNew: true)
     }
 
@@ -127,9 +130,10 @@ final class EntryDraft: Identifiable {
 
     var canSave: Bool { !summary.trimmed.isEmpty }
 
+    /// Vergleicht wie gespeichert wird. Leerzeichen am Rand allein sind keine Änderung.
     var hasChanges: Bool {
-        project != original.project || summary != original.summary
-            || openItems != original.openItems
+        project.trimmed != original.project.trimmed || summary.trimmed != original.summary.trimmed
+            || openItems.trimmed != original.openItems.trimmed
     }
 
     func entry(savedAt now: Date) -> Entry {
