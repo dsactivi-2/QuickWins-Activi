@@ -121,18 +121,19 @@ Gemeint ist der Hermes Agent von NousResearch. `plugin.yaml`, `register(ctx)` un
 
 | | `on_session_end` | `on_session_finalize` |
 | --- | --- | --- |
-| Löst aus | **nach jeder Antwort**, trotz des Namens [HE-Hooks] [T7] | beim Abbau der Sitzung: Beenden, `/new`, `/reset`, Herunterfahren des Gateways [HE-Hooks] [T7], dazu lokal nach Verbindungsabbruch [T11] und bei TUI/Desktop nach Leerlauf [HE-Reaper]. Nicht bei Cron-Jobs [HE-Cron] |
+| Löst aus | **nach jeder Antwort**, trotz des Namens [HE-Hooks] [T7] | beim Abbau der Sitzung: Beenden, `/new`, `/reset`, Herunterfahren des Gateways [HE-Hooks] [T7], dazu nach Verbindungsabbruch bei CLI [T11], TUI und Desktop [HE-Sessions]. Nicht bei Cron-Jobs [HE-Cron] |
 | Felder | `session_id`, `task_id`, `turn_id`, `completed`, `failed`, `interrupted`, `model`, `platform` u. a. [T7] | `session_id` (kann `None` sein), `platform`, je nach Weg `reason`, `old_session_id`, `new_session_id` [HE-Hooks] |
 | Zeitlimit | 30 s, einstellbar über `plugins.hook_callback_timeout` [HE-Plugins] | keins für den Hook [HE-Dispatch]. Das Gateway wartet 10 s, beim Zurücksetzen und beim Herunterfahren [HE-Run] [HE-Shutdown] |
 
 Für „ein Eintrag je Sitzung“ passt nur `on_session_finalize`. Es hat aber Lücken:
 
 - **Bots, Leerlauf:** Gespräche im Messenger-Gateway enden weder nach Leerlauf noch am Tageswechsel, nur mit `/new` oder `/reset` [HE-Sessions]. Nach 3600 s Leerlauf (`agent.agent_cache.idle_ttl_secs`), über 128 Agenten (`max_size`) oder bei Speicherdruck (`memory_high_mb`) gibt das Gateway nur den Agenten aus dem Speicher frei [HE-Defaults] [HE-Cache]. Die Sitzung läuft mit gleicher ID weiter [HE-Sessions] [T11].
+- **Bots, Wechsel der ID:** Ist der Kontext auch nach dem Komprimieren zu groß, wechselt das Gateway selbst auf eine neue Sitzungs-ID (`compression_exhausted`). `on_session_finalize` ruft es dabei laut Quellcode nicht auf [HE-Persistence] [HE-Automation].
 - **Bots, Quellen widersprechen sich:** Laut einem Satz der Doku läuft der Hook auch bei „idle-expiry and cache eviction in the gateway“, laut einem anderen beendet die Verdrängung das Gespräch nicht [HE-Hooks]. Im Quellcode ruft die Verdrängung `on_session_finalize` nicht auf [HE-Cache], im Test mit einer lokalen Sitzung kam nichts [T11]. Für v1.0.8 gilt der Code: Tippt niemand `/new`, kommt das Ereignis im laufenden Betrieb nicht (geschlossen).
 - **Zeitgesteuertes Zurücksetzen:** Nur mit dem Zusatz-Plugin `hermes-session-reset-policy`. Die alten Einstellungen `session_reset` ignoriert Hermes selbst [HE-Sessions]. Es setzt erst bei der **nächsten Nachricht** nach Ablauf der Frist zurück und löst dabei `on_session_finalize` für die alte Sitzung aus [HE-ResetPolicy]. Schreibt niemand mehr, kommt also nichts (geschlossen).
 - **Cron-Jobs:** Hier kommt `on_session_finalize` nicht. Der Scheduler beendet nur die Zeile in der Datenbank [HE-Cron]. Die Doku sagt dasselbe („don't finalize sessions“), der folgende Satz „the hook still runs“ passt nicht dazu [HE-Hooks].
-- **Verbindungsabbruch:** Verschwindet das Terminal, ohne die Sitzung zu schließen, kommt das Ereignis erst 300 s später (`sessions.orphan_end_grace_s`, `0` schaltet es ab) mit `reason: ws_orphan_reap` [HE-Sessions] [T11]. Nach einem Neustart des Gateways kommt es frühestens 6 Stunden nach der letzten Aktivität [HE-Sessions].
-- **TUI und Desktop:** Das Ereignis kommt auch nach Leerlauf (Standard 6 Stunden, `HERMES_TUI_SESSION_TTL_S`), wenn keine Verbindung mehr besteht [HE-Reaper] [HE-TUI].
+- **Verbindungsabbruch:** Verschwindet CLI, TUI oder Desktop, ohne die Sitzung zu schließen, kommt das Ereignis erst 300 s später (`sessions.orphan_end_grace_s`, `0` schaltet es ab) mit `reason: ws_orphan_reap` [HE-Sessions] [T11]. Nach einem Neustart des Gateways kommt es frühestens 6 Stunden nach der letzten Aktivität, dann mit `reason: startup_orphan_reap` [HE-Sessions] [HE-Viewer].
+- **TUI und Desktop:** Im Standard laufen sie über das Gateway, es gelten die 300 s [HE-Sessions] [HE-Relay]. Nur wenn die Sitzung im eigenen Prozess läuft, zum Beispiel mit `dashboard.sessions: legacy` [HE-Relay], kommt das Ereignis auch nach 6 Stunden Leerlauf ohne Verbindung (`HERMES_TUI_SESSION_TTL_S`) [HE-Reaper] [HE-TUI].
 - **Danach geht es weiter:** Die nächste Nachricht öffnet eine so beendete Sitzung mit **gleicher ID** wieder [HE-Sessions] [T11]. Dann kommt das Ereignis erneut.
 - **Herunterfahren:** Das Gateway finalisiert nur gerade aktive Agenten [HE-Shutdown]. Im Test löste SIGTERM bei ruhendem Gateway nichts aus [T8].
 - **`hermes -z`:** Das Ereignis kommt nicht beim Ende des Befehls, sondern 300 s später als `ws_orphan_reap` [T11]. Endet das Gateway vorher, bleibt es zunächst aus [T8].
@@ -267,9 +268,9 @@ Hier stehen nur Funde, keine Entscheidungen.
 | Issue | Fund |
 | --- | --- |
 | #14 | Der Standard `claude -p` braucht Schalter. `--bare` passt nicht zu Nutzern mit Abo. „Keine Tools“ braucht zusätzlich `--disallowedTools "mcp__*"`. Aus einem Hook gestartet fehlt `CLAUDE_CODE_OAUTH_TOKEN`. |
-| #18 | Das Limit von 1,5 s ist bestätigt. Der Verarbeiter braucht umgeleitete Ausgaben und sollte in einer eigenen Prozesssitzung laufen (geschlossen, nur für Codex getestet). Nutzer mit `claude setup-token` sind im Hook nicht angemeldet. |
+| #18 | Das Limit von 1,5 s ist bestätigt. Der Verarbeiter braucht umgeleitete Ausgaben und sollte in einer eigenen Prozesssitzung laufen (geschlossen, nur für Codex getestet). Nutzer mit `claude setup-token` sind im Hook nicht angemeldet (geschlossen). |
 | #21 | Das Limit ist mit 1 s enger als bei Claude Code, das Plugin darf selbst bis 3 s setzen. `/quit` löst verzögert aus. Ohne Freigabe passiert bei `codex exec` still nichts, im Terminal erscheint ein Dialog. Jedes Update mit geändertem Skript braucht eine neue Freigabe, bis dahin läuft der Hook nicht (geschlossen). Dateien können komprimiert sein. |
-| #22 | Bei Dauerbetrieb als Bot kommt `on_session_finalize` nur nach `/new` oder `/reset`, auch nicht nach Leerlauf, und bei Cron-Jobs gar nicht. „Ein Eintrag je Sitzung, auch als Bot“ braucht einen zusätzlichen Auslöser oder eine andere Zusage. Lokale Sitzungen können nach dem Ereignis mit gleicher ID weitergehen, der Eintrag muss dann aktualisiert werden. MCP lässt sich im nativen Plugin nicht mitliefern. |
+| #22 | Bei Dauerbetrieb als Bot kommt `on_session_finalize` nur nach `/new` oder `/reset`, auch nicht nach Leerlauf, und bei Cron-Jobs gar nicht. „Ein Eintrag je Sitzung, auch als Bot“ braucht einen zusätzlichen Auslöser oder eine andere Zusage. Ein solcher Auslöser muss auch den Wechsel der Sitzungs-ID bei zu großem Kontext abdecken, der ohne Ereignis abläuft. Lokale Sitzungen können nach dem Ereignis mit gleicher ID weitergehen, der Eintrag muss dann aktualisiert werden. MCP lässt sich im nativen Plugin nicht mitliefern. |
 | #23 | `reload` überspringen, übernommene Zeilen nach `fork` erkennen. |
 | #26 | Plus und Pro sind für Schreibzugriff nicht ausdrücklich belegt. Das Issue verlangt die aktuelle MCP-Spezifikation, also 2026-07-28. OpenAI verweist bei der Anmeldung überwiegend auf 2025-11-25. |
 
@@ -300,7 +301,7 @@ Alle Tests liefen am 25.12.2026 unter macOS in einem getrennten Benutzerordner, 
 - **Codex, Komprimierung:** Das zuständige Feature heißt `local_thread_store_compression` und steht in der CLI als „under development“ und aus. Trotzdem gibt es komprimierte Dateien. Was sie auslöst, ist ungeklärt.
 - **Codex, Leerlauf:** ob 30 Minuten aus der Doku für Desktop-App oder spätere Versionen gelten, ist ungeklärt.
 - **Hermes als Bot:** Verhalten mit echtem Messenger, mehreren Nutzern und Herunterfahren während einer Antwort nur aus Doku und Quellcode. Die Verdrängung nach Leerlauf ist nur mit lokalen Sitzungen getestet.
-- **Hermes, weitere Auslöser:** Cron-Jobs, Leerlauf in TUI/Desktop und das Plugin `hermes-session-reset-policy` sind nur aus dem Quellcode belegt, nicht getestet.
+- **Hermes, weitere Auslöser:** Cron-Jobs, TUI und Desktop, der Wechsel der ID bei zu großem Kontext und das Plugin `hermes-session-reset-policy` sind nur aus dem Quellcode belegt, nicht getestet.
 - **Prozesssitzung:** ob der Verarbeiter bei Claude Code, Hermes und Pi eine eigene Prozesssitzung braucht, ist nicht getestet.
 - **Hermes, Paket:** ob ein Ordner zugleich natives Plugin und portables Paket sein kann, ist ungeprüft.
 - **Pi:** `/resume` und `/tree` nur aus der Doku, nicht getestet.
@@ -361,6 +362,10 @@ Alle abgerufen am 25.12.2026.
 - [HE-Cron] [`cron/scheduler_bookkeeping.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/cron/scheduler_bookkeeping.py)
 - [HE-Reaper] [`tui_gateway/session_reaper.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/tui_gateway/session_reaper.py)
 - [HE-TUI] [`tui_gateway/server.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/tui_gateway/server.py)
+- [HE-Relay] [`hermes_cli/web_server_session_relay.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/hermes_cli/web_server_session_relay.py)
+- [HE-Viewer] [`gateway/session_viewer_close.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/gateway/session_viewer_close.py)
+- [HE-Persistence] [`gateway/run_turn_persistence.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/gateway/run_turn_persistence.py)
+- [HE-Automation] [`gateway/session_automation.py`](https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/gateway/session_automation.py)
 - [HE-ResetPolicy] [`hermes-session-reset-policy` 0.5.0, `__init__.py`](https://github.com/fastfinge/hermes-session-reset-policy/blob/45b94a09f553c4b647036ff844edb10217fc4f99/__init__.py), im Plugin-Katalog von Hermes gelistet
 
 **Pi** (Tag `v1.11.0`)
