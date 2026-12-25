@@ -29,7 +29,7 @@ flowchart LR
 
 1. Die Sitzung endet, der Hook legt nur einen Auftrag ab.
 2. Ein eigener Prozess liest das Transkript und macht daraus eine `Session`.
-3. Der Secret-Filter läuft, danach fasst ein Modell zusammen.
+3. Der [Secret-Filter](secret-filter.md) läuft, danach fasst ein Modell zusammen.
 4. Die Antwort wird noch einmal gefiltert und gespeichert. Gleiche Sitzung bedeutet gleicher Eintrag. Hast du ihn von Hand geändert oder gelöscht, bleibt er unverändert.
 
 Der Umweg über einen Auftrag ist nötig, weil Claude Code einem Hook aus einem Plugin am Sitzungsende nur 1,5 Sekunden gibt ([Dokumentation](https://code.claude.com/docs/en/hooks), geprüft am 24.12.2026). Ereignisse, Zeitlimits und Sitzungsdaten aller Programme stehen in [`schnittstellen.md`](schnittstellen.md).
