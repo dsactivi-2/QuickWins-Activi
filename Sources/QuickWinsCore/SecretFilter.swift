@@ -4,24 +4,32 @@
 /// Was erkannt wird und was nicht, steht in `docs/secret-filter.md`.
 public func redact(_ text: String) -> String {
     var bytes = Array(text.utf8)
-    var isChanged = false
+    var passes = 0
     // Eine Ersetzung kann einen neuen Treffer freilegen. Wiederholt wird, bis nichts mehr gefunden wird,
-    // deshalb ändert zweimal filtern nichts. Jede Ersetzung entfernt Zeichen, die Schleife endet also.
-    while redactOnce(&bytes) { isChanged = true }
-    return isChanged ? String(decoding: bytes, as: UTF8.self) : text
+    // deshalb ändert zweimal filtern nichts. Übliche Texte brauchen höchstens drei Durchläufe. Mehr braucht nur
+    // eine Kette, in der jeder Treffer den nächsten freilegt: Dann verschwinden ganze Zeilen, zuletzt alles.
+    while redactOnce(&bytes, scope: passes < 3 ? .match : passes < 4 ? .line : .text) {
+        passes += 1
+    }
+    return passes > 0 ? String(decoding: bytes, as: UTF8.self) : text
 }
 
 /// Von Hand geschrieben statt mit `NSRegularExpression`: ICU bricht bei zu tiefem Stapel ohne Fehlermeldung
 /// ab, dann bliebe der Rest ungefiltert.
-private func redactOnce(_ bytes: inout [UInt8]) -> Bool {
+private func redactOnce(_ bytes: inout [UInt8], scope: Scope) -> Bool {
     var isChanged = false
     // Zuerst ganze Schlüsselblöcke, solange ihre Kopfzeile noch vollständig ist.
     for step in [
         Scanner.keyBlocks, Scanner.urlCredentials, Scanner.knownKeys, Scanner.headers,
-        Scanner.assignments,
+        Scanner.options, Scanner.assignments,
     ] {
-        let ranges = bytes.withUnsafeBufferPointer { step(Scanner(bytes: $0))() }
+        var ranges = bytes.withUnsafeBufferPointer { step(Scanner(bytes: $0))() }
         if ranges.isEmpty { continue }
+        switch scope {
+        case .match: break
+        case .line: ranges = lines(of: ranges, in: bytes)
+        case .text: ranges = [0..<bytes.count]
+        }
         isChanged = true
         var result: [UInt8] = []
         result.reserveCapacity(bytes.count)
@@ -35,6 +43,21 @@ private func redactOnce(_ bytes: inout [UInt8]) -> Bool {
         bytes = result
     }
     return isChanged
+}
+
+private enum Scope { case match, line, text }
+
+private func lines(of ranges: [Range<Int>], in bytes: [UInt8]) -> [Range<Int>] {
+    var lines: [Range<Int>] = []
+    var end = 0
+    for range in ranges where range.upperBound > end {
+        var start = max(range.lowerBound, end)
+        while start > end, bytes[start - 1] != "\n" { start -= 1 }
+        end = range.upperBound
+        while end < bytes.count, bytes[end] != "\n" { end += 1 }
+        lines.append(start..<end)
+    }
+    return lines
 }
 
 private let marker = Array("[ENTFERNT]".utf8)
@@ -243,45 +266,32 @@ extension Scanner {
         var found: [Range<Int>] = []
         var i = 0
         while i < count {
-            guard bytes[i] == ":" else {
-                i += 1
-                continue
-            }
-            let start: Int
-            if has("://", at: i) {
-                start = i + 3
-            } else if has(":\\/\\/", at: i) {
-                start = i + 5
-            } else {
+            guard bytes[i] == ":", let start = addressStart(at: i) else {
                 i += 1
                 continue
             }
             i = start
-            var hasBracket = false
             while i < count, !endsURLPart(at: i), !":@/".utf8.contains(bytes[i]) {
-                if isMarker(at: i) {
-                    i += marker.count
-                } else if bytes[i] == "[", i == start {
-                    break  // IPv6-Adresse
-                } else {
-                    i += 1
-                    continue
-                }
-                hasBracket = true
+                if i == start, bytes[i] == "[", !isMarker(at: i) { break }  // IPv6-Adresse
+                i += 1
             }
             guard i < count else { break }
-            if bytes[i] == "@", i - start >= 20, !hasBracket {
+            if bytes[i] == "@", i - start >= 20 {
                 found.append(start..<i)
-            } else if bytes[i] == ":", !isPort(at: i + 1),
+            } else if bytes[i] == ":", addressStart(at: i) == nil, !isPort(at: i + 1),
                 let end = passwordEnd(from: i + 1)
             {
-                if !(end - start == marker.count && isMarker(at: start)) {
-                    found.append(start..<end)
-                }
+                found.append(start..<end)
                 i = end
             }
         }
         return found
+    }
+
+    /// Hinter `://` oder der JSON-Schreibweise `:\/\/`.
+    private func addressStart(at i: Int) -> Int? {
+        if has("://", at: i) { return i + 3 }
+        return has(":\\/\\/", at: i) ? i + 5 : nil
     }
 
     private func endsURLPart(at i: Int) -> Bool {
@@ -292,7 +302,7 @@ extension Scanner {
     private func isPort(at start: Int) -> Bool {
         var i = start
         while i < count, i < start + 5, classes[Int(bytes[i])] & 1 != 0 { i += 1 }
-        return i > start && i < count && "/?#".utf8.contains(bytes[i])
+        return i > start && i < count && ("/?#".utf8.contains(bytes[i]) || has("\\/", at: i))
     }
 
     /// Letztes `@` im ersten Abschnitt zwischen Schrägstrichen, der eines enthält.
@@ -303,7 +313,7 @@ extension Scanner {
             switch bytes[i] {
             case "@": end = i
             case "/": if end != nil { return end }
-            case ":": if has("://", at: i) { return end }
+            case ":": if addressStart(at: i) != nil { return end }
             default: break
             }
             i += 1
@@ -613,6 +623,59 @@ extension Scanner {
     }
 }
 
+// MARK: - Schalter in Befehlen
+
+extension Scanner {
+    /// `--password …`, auch als Liste `["--password", "…"]`. Mit `=` ist es eine Zuweisung.
+    func options() -> [Range<Int>] {
+        var found: [Range<Int>] = []
+        var i = 0
+        while i < count {
+            guard bytes[i] == "-" else {
+                i += 1
+                continue
+            }
+            let option = i
+            while i < count, classes[Int(bytes[i])] & wordBytes != 0 { i += 1 }
+            guard has("--", at: option), secretName(endingAt: i, isEquals: true),
+                !(["--no-", "--show-", "--ask-"] as [StaticString]).contains(where: {
+                    hasIgnoringCase($0, at: option)
+                }),
+                let start = optionValueStart(from: i)
+            else { continue }
+            let (range, end) = value(from: start)
+            if let range, !(range.count == marker.count && isMarker(at: range.lowerBound)) {
+                found.append(range)
+            }
+            i = end
+        }
+        return found
+    }
+
+    /// `nil`, wenn kein Wert folgt, sondern ein Schalter, ein Shell-Zeichen oder das Zeilenende.
+    private func optionValueStart(from end: Int) -> Int? {
+        var i = gapEnd(from: end)
+        let quote = backslashesEnd(from: end)
+        if quote < count, bytes[quote] == "\"" || bytes[quote] == "'" {
+            let comma = gapEnd(from: quote + 1)
+            guard comma < count, bytes[comma] == "," else { return nil }
+            i = gapEnd(from: comma + 1)
+            let content = openingQuoteEnd(from: i)
+            return content > i && content < count && bytes[content] != "-" ? i : nil
+        }
+        guard i > end else { return nil }
+        // Der Befehl geht nach `\` in der nächsten Zeile weiter, auch in JSON.
+        for next in ["\\\n", "\\\r\n", "\\\\\\n"] as [StaticString] where has(next, at: i) {
+            i = gapEnd(from: i + next.utf8CodeUnitCount)
+            break
+        }
+        guard i < count, !"-<>|&;)".utf8.contains(bytes[i]), separatorEnd(at: i) == nil,
+            lineBreakEnd(at: i) == nil
+        else { return nil }
+        return i
+    }
+}
+
 // MARK: - Zuweisungen
 
 extension Scanner {
@@ -620,6 +683,10 @@ extension Scanner {
     func assignments() -> [Range<Int>] {
         var found: [Range<Int>] = []
         var i = 0
+        // Ende des vorigen Trennzeichens. Die Suche nach dem Namen geht nie davor zurück, sonst liest sie
+        // denselben Text für jedes Trennzeichen neu.
+        var floor = 0
+        var folder = Folder()
         while i < count {
             let byte = bytes[i]
             guard
@@ -634,10 +701,12 @@ extension Scanner {
                 while i < count, bytes[i] == byte, byte != "\\" { i += 1 }
                 continue
             }
-            if let name = secretName(before: i) {
+            if secretName(before: i, floor: floor),
+                !isShellDirectory(separator: i, value: next, folder: &folder)
+            {
                 // Nach einem Typ oder einem Wert kann noch eine Zuweisung kommen: `let token: String = "…"`.
                 while true {
-                    let (range, end) = value(from: next, name: name)
+                    let (range, end) = value(from: next)
                     if let range, !(range.count == marker.count && isMarker(at: range.lowerBound)) {
                         found.append(range)
                     }
@@ -650,6 +719,7 @@ extension Scanner {
                     next = after
                 }
             }
+            floor = next
             i = next
         }
         return found
@@ -673,13 +743,11 @@ extension Scanner {
         }
     }
 
-    private enum Name { case workingDirectory, other }
-
-    private func secretName(before separator: Int) -> Name? {
+    private func secretName(before separator: Int, floor: Int) -> Bool {
         var end = separator
         // `?=`, `??=`, `||=`, `+=`
-        while end > 0, "?|+".utf8.contains(bytes[end - 1]) { end -= 1 }
-        while end > 0 {
+        while end > floor, "?|+".utf8.contains(bytes[end - 1]) { end -= 1 }
+        while end > floor {
             let byte = bytes[end - 1]
             if byte == " " || byte == "\t" || byte == "*"
                 || byte == "\\" || classes[Int(byte)] & quotes != 0
@@ -691,12 +759,12 @@ extension Scanner {
                 // `["password"]`, `$x[password]`, `Secret Access Key [None]`
                 end -= 1
                 if end > 0, classes[Int(bytes[end - 1])] & quotes != 0 { continue }
-                if let name = secretName(endingAt: end, isEquals: true) { return name }
-                let limit = max(0, end - 64)
+                if secretName(endingAt: end, isEquals: true) { return true }
+                let limit = max(floor, end - 64)
                 while end > limit, bytes[end - 1] != "[",
                     bytes[end - 1] != "\n"
                 { end -= 1 }
-                guard end > 0, bytes[end - 1] == "[" else { return nil }
+                guard end > floor, bytes[end - 1] == "[" else { return false }
                 end -= 1
             } else if let start = ansiStart(before: end) {
                 end = start
@@ -707,35 +775,31 @@ extension Scanner {
         return secretName(endingAt: end, isEquals: bytes[separator] != ":")
     }
 
-    private func secretName(endingAt end: Int, isEquals: Bool) -> Name? {
-        if let name = secretWord(endingAt: end, isEquals: isEquals) { return name }
+    private func secretName(endingAt end: Int, isEquals: Bool) -> Bool {
+        if secretWord(endingAt: end, isEquals: isEquals) { return true }
         // Zusätze nach einem Unterstrich: `SECRET_KEY_BASE`, aber nicht `token_count`.
         var start = end
         while start > 0, classes[Int(bytes[start - 1])] & alphanumerics != 0 { start -= 1 }
-        guard start > 0, bytes[start - 1] == "_" else { return nil }
+        guard start > 0, bytes[start - 1] == "_" else { return false }
         for suffix in [
             "count", "type", "limit", "usage", "budget", "ttl", "uri", "url", "name", "file",
             "path", "length",
             "policy",
         ] as [StaticString]
         where end - start == suffix.utf8CodeUnitCount && hasIgnoringCase(suffix, at: start) {
-            return nil
+            return false
         }
         while start > 0, classes[Int(bytes[start - 1])] & wordBytes != 0 {
             start -= 1
-            if bytes[start] == "_",
-                let name = secretWord(endingAt: start, isEquals: isEquals)
-            {
-                return name
-            }
+            if bytes[start] == "_", secretWord(endingAt: start, isEquals: isEquals) { return true }
         }
-        return nil
+        return false
     }
 
-    private func secretWord(endingAt end: Int, isEquals: Bool) -> Name? {
+    private func secretWord(endingAt end: Int, isEquals: Bool) -> Bool {
         var end = end
         while end > 0, classes[Int(bytes[end - 1])] & 1 != 0 { end -= 1 }
-        guard end > 1 else { return nil }
+        guard end > 1 else { return false }
         func hasAny(_ words: [StaticString]) -> Bool {
             for word in words where endsIgnoringCase(word, at: end) { return true }
             return false
@@ -748,43 +812,54 @@ extension Scanner {
         switch bytes[end - 1] | 0x20 {
         case "d":
             if endsIgnoringCase("passwd", at: end) {
-                return ends("etc/", at: end - 6) ? nil : .other
+                return !ends("etc/", at: end - 6)
             }
-            if endsIgnoringCase("password", at: end) { return .other }
-            return endsIgnoringCase("pwd", at: end) && isWord(end - 3) ? .workingDirectory : nil
-        case "t": return hasAny(["secret", "passwort", "kennwort"]) ? .other : nil
-        case "n": return hasAny(["token"]) ? .other : nil
-        case "e": return hasAny(["passphrase"]) ? .other : nil
+            if endsIgnoringCase("password", at: end) { return true }
+            return endsIgnoringCase("pwd", at: end) && isWord(end - 3)
+        case "t": return hasAny(["secret", "passwort", "kennwort"])
+        case "n": return hasAny(["token"])
+        case "e": return hasAny(["passphrase"])
         case "w":
-            return endsIgnoringCase("pw", at: end) && isWord(end - 2) ? .other : nil
+            return endsIgnoringCase("pw", at: end) && isWord(end - 2)
         case "s":
-            if hasAny(["credentials"]) { return .other }
-            guard endsIgnoringCase("pass", at: end), isWord(end - 4) else { return nil }
+            if hasAny(["credentials"]) { return true }
+            guard endsIgnoringCase("pass", at: end), isWord(end - 4) else { return false }
             // `pass: 12` steht in Testergebnissen.
             let isPart =
                 end > 4
                 && (bytes[end - 5] == "_"
                     || classes[Int(bytes[end - 5])] & letters != 0)
-            return isEquals || isPart ? .other : nil
+            return isEquals || isPart
         case "l":
-            if hasAny(["credential"]) { return .other }
+            if hasAny(["credential"]) { return true }
             for word in ["schlüssel", "schluessel"] as [StaticString]
             where endsIgnoringCase(word, at: end) {
                 end = separatedEnd(end - word.utf8CodeUnitCount)
-                return hasAny(["api"]) ? .other : nil
+                return hasAny(["api"])
             }
-            return nil
+            return false
         case "y":
-            guard endsIgnoringCase("key", at: end) else { return nil }
+            guard endsIgnoringCase("key", at: end) else { return false }
             end = separatedEnd(end - 3)
             if hasAny([
                 "api", "access", "private", "secret", "signing", "encryption", "auth", "master",
                 "stripe",
             ]) {
-                return .other
+                return true
             }
-            return endsIgnoringCase("app", at: end) && isWord(end - 3) ? .other : nil
-        default: return nil
+            if endsIgnoringCase("app", at: end), isWord(end - 3) { return true }
+            // Jeder andere Name auf `_KEY`, außer er bezeichnet üblicherweise nichts Geheimes.
+            guard end > 0, bytes[end] == "_", classes[Int(bytes[end - 1])] & alphanumerics != 0
+            else { return false }
+            for word in [
+                "primary", "public", "foreign", "cache", "sort", "partition", "unique",
+                "composite", "range", "row", "object", "index", "group", "publishable",
+            ] as [StaticString]
+            where endsIgnoringCase(word, at: end) && isWord(end - word.utf8CodeUnitCount) {
+                return false
+            }
+            return true
+        default: return false
         }
     }
 
@@ -792,14 +867,38 @@ extension Scanner {
         end > 0 && "_-. ".utf8.contains(bytes[end - 1]) ? end - 1 : end
     }
 
+    /// Zuletzt gelesener Pfad nach `PWD=`. In `PWD=/PWD=/…` würde er sonst für jedes `PWD` neu gelesen.
+    private struct Folder {
+        var end = 0
+        var isShell = false
+    }
+
+    /// `PWD=/…` in der Shell ist ein Ordner. In `UID=n;PWD=/…` kann es ein Passwort sein.
+    private func isShellDirectory(separator: Int, value: Int, folder: inout Folder) -> Bool {
+        guard bytes[separator] == "=", ends("PWD", at: separator), value < count,
+            bytes[value] == "/"
+                || (bytes[value] == "~"
+                    && (value + 1 == count || bytes[value + 1] == "/"
+                        || spaceLength(at: value + 1) > 0))
+        else { return false }
+        var start = separator - 3
+        while start > 0, bytes[start - 1] == " " || bytes[start - 1] == "\t" { start -= 1 }
+        if start > 0, "_-;&?,".utf8.contains(bytes[start - 1]) { return false }
+        if value >= folder.end {
+            let end = valueEnd(from: value)
+            let isConnection =
+                end < count && bytes[end] == ";"
+                && (isParameter(at: end + 1) || (has("; ", at: end) && isParameter(at: end + 2)))
+            folder = Folder(end: end, isShell: !isConnection)
+        }
+        return folder.isShell
+    }
+
     /// Bereich des Werts, `nil` bei leeren Werten und Typen, dazu die Stelle, an der es weitergeht.
-    private func value(from start: Int, name: Name) -> (Range<Int>?, Int) {
+    private func value(from start: Int) -> (Range<Int>?, Int) {
         var i = gapEnd(from: start)
         if has("**", at: i) { i = gapEnd(from: i + 2) }
         guard i < count else { return (nil, count) }
-        if name == .workingDirectory, bytes[i] == "/" || bytes[i] == "~" {
-            return (nil, i)
-        }
 
         let quote = backslashesEnd(from: i)
         if quote < count, classes[Int(bytes[quote])] & quotes != 0 {
@@ -826,24 +925,29 @@ extension Scanner {
 
     /// Ende von `true`, `null`, `String?` oder `string | null`, sonst `nil`.
     private func literalEnd(_ range: Range<Int>) -> Int? {
+        var range = range
+        var end: Int?
+        while isLiteral(range) {
+            end = range.upperBound
+            let bar = gapEnd(from: range.upperBound)
+            guard bar < count, bytes[bar] == "|" else { break }
+            let next = gapEnd(from: bar + 1)
+            range = next..<valueEnd(from: next)
+        }
+        return end
+    }
+
+    private func isLiteral(_ range: Range<Int>) -> Bool {
         var end = range.upperBound
-        while end > range.lowerBound,
-            bytes[end - 1] == "?" || bytes[end - 1] == "!"
-        { end -= 1 }
+        while end > range.lowerBound, bytes[end - 1] == "?" || bytes[end - 1] == "!" { end -= 1 }
         for word in [
             "true", "false", "null", "nil", "none", "undefined", "string", "str", "int", "bool",
-            "boolean", "number",
-            "any", "include", "omit", "same-origin",
+            "boolean", "number", "any", "include", "omit", "same-origin",
         ] as [StaticString]
         where end - range.lowerBound == word.utf8CodeUnitCount
             && hasIgnoringCase(word, at: range.lowerBound)
-        {
-            let bar = gapEnd(from: range.upperBound)
-            guard bar < count, bytes[bar] == "|" else { return range.upperBound }
-            let next = gapEnd(from: bar + 1)
-            return literalEnd(next..<valueEnd(from: next)) ?? range.upperBound
-        }
-        return nil
+        { return true }
+        return false
     }
 
     /// Schließendes Zeichen mit gleich vielen Backslashes davor, sonst das Zeilenende.

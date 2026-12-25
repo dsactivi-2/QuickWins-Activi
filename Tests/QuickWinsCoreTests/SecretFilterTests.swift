@@ -28,6 +28,7 @@ private let secrets: [[String]] = [
     ["sk-", "proj-", fake(74), "_", fake(73), "-x"],
     ["sk-", "svcacct-", fake(120)],
     ["sk-", fake(48)],
+    ["sk-", "or-v1-", fake(64, "0123456789abcdef")],
     // GitHub
     ["ghp", "_", fake(36)],
     ["gho", "_", fake(36)],
@@ -62,6 +63,7 @@ private let secrets: [[String]] = [
     ["whsec", "_", fake(32)],
     ["sk", "_prod_", fake(24)],
     ["rk", "_prod_", fake(24)],
+    ["sk", "_live_", fake(24, "abcdef")],
     // GitHub mit App-ID und JWT
     ["ghs", "_1234567_", "eyJ", fake(33), ".eyJ", fake(60), ".", fake(43)],
     // JWT, vollständig, abgeschnitten und kurz
@@ -94,6 +96,7 @@ func bekannteSchluesselVerschwinden(_ secret: String) {
     "https://hooks.slack.com/services/ ohne Kennung",
     "sk_live_ und rk_test_ sind Stripe-Anfänge",
     "disk_test_1 lief durch, whsec_ fehlt",
+    "sk" + "_live_" + fake(23, "abcdef"),
     "eyJ ist der Anfang eines JWT",
 ])
 func aehnlicherTextOhneSchluesselBleibt(_ text: String) {
@@ -238,6 +241,8 @@ func abgeschnittenerSchluesselblockMitKopfzeilenVerschwindet(_ head: String) {
             redact("Authorization: \(scheme) \(letters)") == "Authorization: \(scheme) \(removed)")
     }
     #expect(redact("Authorization: \(value)") == "Authorization: \(removed)")
+    #expect(redact("Authorization: \(fake(16))") == "Authorization: \(removed)")
+    #expect(redact("Authorization: \(fake(15))") == "Authorization: \(fake(15))")
     #expect(redact("Authorization: Bearer fehlt noch") == "Authorization: Bearer \(removed) noch")
     #expect(redact("Bearer \"\(value)\"") == "Bearer \"\(removed)\"")
     #expect(
@@ -273,6 +278,8 @@ func textUeberBearerBleibt(_ text: String) {
     #expect(redact("db://\(fake(400)):\(value)@host") == "db://\(removed)@host")
     #expect(redact("db://u:a/b/c/d/e/f/g/\(value)@host/x") == "db://\(removed)@host/x")
     #expect(redact("db:\\/\\/u:\(value)@host\\/x") == "db:\\/\\/\(removed)@host\\/x")
+    #expect(redact("https://\(removed)\(value)@host") == "https://\(removed)@host")
+    #expect(redact("https://\(removed):\(value)@host") == "https://\(removed)@host")
     #expect(redact("https://\(fake(400))@host/x.git") == "https://\(removed)@host/x.git")
     #expect(redact("https://\(fake(32))@host/x.git") == "https://\(removed)@host/x.git")
 }
@@ -284,6 +291,12 @@ func textUeberBearerBleibt(_ text: String) {
     "ssh://git@github.com/dsactivi-2/QuickWins-Activi.git",
     "git@github.com:dsactivi-2/QuickWins-Activi.git",
     "https://nutzer@dev.azure.com/projekt",
+    "https://example.org:65535/@nutzer/beitrag",
+    "http:\\/\\/localhost:8080\\/@vite\\/client",
+    "https:\\/\\/e.org:8443\\/x?mail=a@b.de",
+    "{\"url\":\"https://example.org:8443\",\"mail\":\"name@example.org\"}",
+    "http://[2001:db8::1]:8080/@vite/client",
+    "https://\(removed)@example.org/x",
     "Mail an name@example.org, Termin 12:30@Büro",
 ])
 func urlsOhneZugangsdatenBleiben(_ text: String) {
@@ -299,7 +312,9 @@ func urlsOhneZugangsdatenBleiben(_ text: String) {
     "signing_key", "signing key", "auth key", "authKey", "DB_PW", "dbPw", "pw", "smtpPass",
     "credentials",
     "credential", "STRIPE_KEY", "MASTER_KEY", "APP_KEY", "appKey", "password2", "password_2",
-    "tls_secret_prod",
+    "tls_secret_prod", "MYSQL_PWD", "OPENAI_KEY", "DB_KEY", "SESSION_KEY", "session_key",
+    "SUPABASE_ANON_KEY", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "SERVICE_ROLE_KEY", "OPENAI_KEY_PROD",
+    "MY_KEY2",
 ])
 func zuweisungenVerlierenNurDenWert(_ name: String) {
     let value = fake(11)
@@ -332,6 +347,24 @@ func zuweisungenVerlierenNurDenWert(_ name: String) {
     #expect(redact("\(key): sommer host: db") == "\(key): \(removed) host: db")
     #expect(redact("pass=\(a)") == "pass=\(removed)")
     #expect(redact("\(key)\\u003d\(a)") == "\(key)\\u003d\(removed)")
+    #expect(redact("\(key)\\u003a\(a)") == "\(key)\\u003a\(removed)")
+    for space in ["\u{a0}", "\u{2028}"] {
+        #expect(
+            redact("\(key):\(space)\(a)\(space)Rest") == "\(key):\(space)\(removed)\(space)Rest")
+    }
+    // Ein Farbcode in JSON, das selbst wieder in JSON steht.
+    #expect(
+        redact("\(key)=\\\\\\\\u001b[31m\(a)\\\\\\\\u001b[0m x")
+            == "\(key)=\\\\\\\\u001b[31m\(removed)\\\\\\\\u001b[0m x")
+    // Passwörter dürfen wie ein Pfad anfangen. Ausgenommen sind nur die Shell-Variablen.
+    for name in ["Pwd", "pwd", "MYSQL_PWD", "UID=n;PWD", "UID=n; PWD"] {
+        #expect(redact("\(name)=/\(a)") == "\(name)=\(removed)")
+        #expect(redact("\(name)=~\(a)") == "\(name)=\(removed)")
+    }
+    #expect(redact("PWD=/\(a);UID=n") == "PWD=\(removed);UID=n")
+    #expect(redact("PWD=~\(a)") == "PWD=\(removed)")
+    #expect(redact("PWD: /\(a)") == "PWD: \(removed)")
+    #expect(redact("PWD:/\(a)") == "PWD:\(removed)")
     #expect(redact("\(key) ?= \(a)") == "\(key) ?= \(removed)")
     #expect(redact("env[\"\(key)\"] = \"\(a)\"") == "env[\"\(key)\"] = \"\(removed)\"")
     #expect(redact("\(key) = \"\"\"\(a)\"\"\"") == "\(key) = \"\"\"\(removed)\"\"\"")
@@ -362,7 +395,12 @@ func zuweisungenVerlierenNurDenWert(_ name: String) {
     "password: string; token: null, secret=true",
     "if password == other || token != nil",
     "Tokenizer: schnell, secretary: Frau Muster",
-    "PWD=/Users/name/projekt",
+    "PWD=/Users/name/projekt", "OLDPWD=/Users/name\nPWD=/tmp", "export PWD=~/projekt; ls",
+    "PRIMARY_KEY=id, PUBLIC_KEY: ssh, FOREIGN_KEY=nutzer_id, CACHE_KEY=start",
+    "SORT_KEY: datum, PARTITION_KEY=tag, DB_PRIMARY_KEY=id",
+    "primary_key: id, public_key=ssh, foreign_key: nutzer_id, cache_key=start",
+    "sort_key=datum, partition_key: tag, unique_key: name, _key: 3, key=4",
+    "password_policy=strict", "token: undefined", "pass: 12, fail: 0",
     "password_file=/run/secrets/db",
     "password=",
     "password=\"\"",
@@ -385,6 +423,79 @@ func textUeberPasswoerterBleibt(_ text: String) {
 func naechstesWortVerschwindetAuchImSatz(_ text: String, _ expected: String) {
     #expect(redact(text) == expected)
     #expect(redact(expected) == expected)
+}
+
+@Test(arguments: [
+    "--password", "--passwd", "--token", "--secret", "--api-key", "--client-secret",
+    "--access-token", "--db-password", "--auth_token", "--PASSWORD",
+])
+func passwoerterInBefehlenVerschwinden(_ option: String) {
+    let a = fake(9)
+    #expect(redact("x \(option) \(a) -v") == "x \(option) \(removed) -v")
+    #expect(redact("x \(option)   \(a)") == "x \(option)   \(removed)")
+    #expect(redact("x \(option)=\(a) y") == "x \(option)=\(removed) y")
+    #expect(redact("x \(option) \"\(a) \(a)\" y") == "x \(option) \"\(removed)\" y")
+    #expect(redact("x \(option) '-\(a)' y") == "x \(option) '\(removed)' y")
+    #expect(redact("{\"c\":\"x \(option) \(a)\"}") == "{\"c\":\"x \(option) \(removed)\"}")
+    #expect(
+        redact("{\"c\":\"x \(option) \\\"\(a)\\\" y\"}")
+            == "{\"c\":\"x \(option) \\\"\(removed)\\\" y\"}")
+    #expect(redact("[\"\(option)\", \"\(a)\"]") == "[\"\(option)\", \"\(removed)\"]")
+    #expect(redact("x \(option) \\\n  \(a)\ny") == "x \(option) \\\n  \(removed)\ny")
+    #expect(redact("x \(option) \\\\\\n  \(a) y") == "x \(option) \\\\\\n  \(removed) y")
+    #expect(redact("x \(option) : \(a)") == "x \(option) : \(removed)")
+}
+
+@Test(arguments: [
+    "x --password --verbose", "x --password -v", "x --password", "x --password\nnächste Zeile",
+    "x --password \nnächste Zeile", "{\"c\":\"x --password \\nweiter\"}",
+    "docker login --password-stdin registry", "x --password-file pfad --token-type jwt",
+    "psql --no-password datenbank", "gh auth login --with-token < datei",
+    "gh auth status --show-token danach", "ansible-playbook --ask-become-pass seite.yml",
+    "x --password && y", "x --token | y",
+    "x --password \"\" y", "[\"--password\", \"--verbose\"]", "[\"--password\", help=\"Text\"]",
+    "`--password`, `--token` und `--api-key`", "--tokenizer schnell --max-tokens 5",
+    "--token string   Beschreibung", "Titel\n--------\npassword",
+])
+func schalterOhneWertBleiben(_ text: String) {
+    #expect(redact(text) == text)
+}
+
+/// Der Treffer am Ende darf nicht je Wiederholung nur ein weiteres Glied der Kette freilegen.
+@Test(arguments: ["://", ":\\/\\/"])
+func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
+    let text = String(repeating: part, count: 1_000_000 / part.utf8.count)
+    var result = ""
+    let time = ContinuousClock().measure { result = redact(text + "u:" + fake(9) + "@h") }
+    #expect(time < .seconds(2))
+    #expect(result == text + removed + "@h")
+}
+
+/// Konstruierte Ketten, in denen jeder Treffer den nächsten freilegt, kosten höchstens die ganze Zeile.
+@Test func ketteVonTreffernKostetHoechstensDieZeile() {
+    func chain(_ count: Int) -> String {
+        String(repeating: "pw=authorization:\u{1b}[0", count: count)
+            + String(repeating: "u:a:\\/\\/", count: count) + "\u{1b}["
+    }
+    let text = "Vorher\n" + chain(200) + "\nNachher"
+    #expect(redact(text) == "Vorher\n\(removed)\nNachher")
+    var once = ""
+    let time = ContinuousClock().measure { once = redact(chain(35_000)) }
+    #expect(time < .seconds(2))
+    #expect(redact(once) == once)
+}
+
+/// Eine Rekursion je Glied bräuchte hier mehr Stapel, als ein Nebenthread hat.
+@Test func langeKetteBrauchtKeinenStapel() async {
+    let isUnchanged = await withCheckedContinuation { continuation in
+        let thread = Thread {
+            let text = "token: " + String(repeating: "null | ", count: 150_000) + "null"
+            continuation.resume(returning: redact(text) == text)
+        }
+        thread.stackSize = 512 * 1024
+        thread.start()
+    }
+    #expect(isUnchanged)
 }
 
 /// Früher gab es hier Obergrenzen, ab denen der ganze Wert stehen blieb.
@@ -436,6 +547,7 @@ func langeFolgenLassenNichtsStehen(_ count: Int) {
         "password=", "token: ", "\"api_key\": \"", "'", "\"", "`", "\\\"", "\\", "\n", " ", ",",
         ";", "&", ")",
         "]", "[", ".", "@", ":", "/", "=", "://", "https://u:", removed, "[ENTFERNT", "Bearer ",
+        "--password ", "--token", "_KEY=", "PWD=", "~/", "null", " | ", ":\\/\\/",
         "Authorization: Bearer ", "sk-", "ghp_", "eyJ", "Wort", fake(8), fake(40),
         pem("BEGIN", privateKey),
         pem("END", privateKey), "Authorization: Bearer Bearer ", "\\token: =", "password=[];", "-",
@@ -491,12 +603,17 @@ func langeFolgenLassenNichtsStehen(_ count: Int) {
         "ghs_1", "bearer a1", "authorization:", "authorization: bearer ", "token: null | ",
         "token\\u003d",
         "\u{1b}[", "\\u001b[0m", "] ", "://u:", "hooks.slack.com/services/", "password=a. ",
-        "password=\\\\\\\\'a",
+        "password=\\\\\\\\'a", "PWD=/", "PWD=~/a\\n", "[]=]", "[]:]", ":\\/\\/", ":\\/\\/a:",
+        "https:\\/\\/host:8080\\/a,",
+        "https://host:8080/a,", "null | ", "--", "--password ", "--password \"", "--token null | ",
+        "a_KEY=",
     ])
 func einMegabyteUnterZweiSekunden(_ part: String) {
     // Der Text muss auch dann ganz gefiltert werden, wenn der ungünstige Teil davor steht.
     let openings =
-        part.utf8.count < 3 ? ["", "password=\"", "db://u:", pem("BEGIN", privateKey)] : [""]
+        part.utf8.count < 3
+        ? ["", "password=\"", "db://u:", pem("BEGIN", privateKey)]
+        : [part == "null | " ? "token: " : ""]
     for prefix in openings {
         let text = prefix + String(repeating: part, count: 1_000_000 / part.utf8.count)
         let secret = "ghp" + "_" + fake(36)

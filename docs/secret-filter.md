@@ -20,7 +20,8 @@ Er liest den Text Byte für Byte statt mit regulären Ausdrücken. `NSRegularExp
 | Private Schlüssel | PEM- und PGP-Blöcke. Ohne Ende auch mit Zeilennummern, Log-Präfix, Kommentarzeichen, Kopfzeilen oder Farbcodes |
 | Header | `Authorization: Bearer`, `Basic`, `Token`, `Bot` und `ApiKey`, dazu `Bearer` mit langem Wert |
 | URLs | `nutzer:passwort@`, langer Wert vor `@` |
-| Zuweisungen | `password=`, `API_KEY:`, `"clientSecret": "…"`, `Passwort: …`, `pass=`, `credentials:`, `STRIPE_KEY=`, `AWS Secret Access Key [None]:` und ähnliche Namen |
+| Zuweisungen | `password=`, `API_KEY:`, `"clientSecret": "…"`, `Passwort: …`, `pass=`, `credentials:`, `STRIPE_KEY=`, `AWS Secret Access Key [None]:` und ähnliche Namen. Dazu jeder Name auf `_KEY`, außer üblichen harmlosen wie `PRIMARY_KEY`, `PUBLIC_KEY`, `FOREIGN_KEY`, `CACHE_KEY`, `SORT_KEY` oder `PARTITION_KEY` |
+| Befehle | `--password …`, `--token …`, `--api-key …`, `--client-secret …` und ähnliche, auch als Liste `["--token", "…"]` |
 
 Farbcodes, JSON-Escapes (`\u003d`) und URL-Kodierung (`%3D`) direkt vor einem Schlüssel stören nicht.
 
@@ -28,16 +29,21 @@ Die Formate stammen aus den Regeln von Gitleaks v8.30.1 und den Seiten der Anbie
 
 ## Was nicht erkannt wird
 
-- Passwörter ohne Zuweisung: `Das Passwort lautet …`, `--password …`, `curl -u nutzer:…`, `IDENTIFIED BY …`, Tabellen, `<password>…</password>`
+- Passwörter ohne Zuweisung: `Das Passwort lautet …`, `curl -u nutzer:passwort`, `-p …`, `-password …` mit einem Strich, `IDENTIFIED BY …`, Tabellen, `<password>…</password>`
 - Zuweisungen mit Text zwischen Name und Doppelpunkt: `Passwort (neu): …`, `Passwort für die DB: …`
-- Name und Wert in getrennten Feldern oder Zeilen: `{"name":"API_KEY","value":"…"}`, YAML-Blöcke mit `|`, Wert erst in der nächsten Zeile
+- Werte nach einem Schalter ohne Anführungszeichen, die mit `-` beginnen, sie gelten als nächster Schalter
+- Name und Wert als zwei Argumente: `getenv("API_KEY", "…")`, `define('DB_PASSWORD', '…')`
+- Name und Wert in getrennten Feldern oder Zeilen: `{"name":"DB_PASSWORD","value":"…"}`, YAML mit `name:` und `value:`, YAML-Blöcke mit `|`, Wert erst in der nächsten Zeile
 - mehrere Wörter oder Zeilen: Bei `password: correct horse` verschwindet nur das erste Wort, bei einem Text in Anführungszeichen nur die erste Zeile
 - der Rest eines Passworts ohne Anführungszeichen, wenn er wie ein weiterer Parameter aussieht: `password=ab&cd=ef`
-- Namen mit angehängtem Zusatz oder in der Mehrzahl: `passwordConfirm`, `apiKeyProd`, `tokens`, `AccountKey`. Zusätze nach `_` werden erkannt, außer Angaben wie `token_count`, `token_name` oder `password_url`
+- Namen mit angehängtem Zusatz oder in der Mehrzahl: `passwordConfirm`, `apiKeyProd`, `tokens`, `AccountKey`, `sessionKey`, `session-key`. Zusätze nach `_` werden erkannt, außer Angaben wie `token_count`, `token_name` oder `password_url`
 - kodierte Trennzeichen außer `\u003d` und `\u003a`: `password%3D…`, `password&#61;…`
 - `nutzer:passwort@host` ohne `://` davor, Passwörter mit `"`, `<` oder Leerzeichen in einer URL
-- Schlüssel anderer Anbieter ohne Zuweisung, z. B. GitLab, npm oder Hugging Face
+- in URLs außerdem: ein Token unter 20 Zeichen allein vor `@`, ein Passwort, das mit 1 bis 5 Ziffern und `/`, `?` oder `#` beginnt (sieht aus wie ein Port), und ein `@` im Nutzernamen
+- Schlüssel anderer Anbieter ohne Zuweisung, z. B. GitLab (`glpat-`), npm (`npm_`) oder Hugging Face (`hf_`)
 - `Authorization` mit anderem Schema und kurzem Wert, `Digest`, AWS-Signaturen, Cookies
+- `Bearer` in der Zeile vor dem Wert, `Bearer%20…`
+- ein Passwort nach `PWD=`, das mit `/` oder `~/` beginnt, wenn davor oder dahinter nichts auf eine Verbindungszeichenfolge (`UID=…;PWD=…`) hinweist. `PWD=/…` ist in der Shell der Arbeitsordner
 - private Schlüssel ohne Kopfzeile, PuTTY-, SSH2- und age-Schlüssel
 - verschlüsselte oder umkodierte Zugangsdaten, z. B. Base64
 
@@ -52,7 +58,9 @@ Die Formate stammen aus den Regeln von Gitleaks v8.30.1 und den Seiten der Anbie
 | `Token: 48211` | `Token: [ENTFERNT]` |
 | `let token = lexer.next()` | `let token = [ENTFERNT]()` |
 
-Dasselbe gilt für das Wort nach `Authorization: Bearer`. Ohne Doppelpunkt oder Gleichheitszeichen bleibt der Satz stehen (`Das Passwort ist geändert`), ebenso leere Werte und Angaben wie `true`, `null` oder `string`.
+Dasselbe gilt für das Wort nach `Authorization: Bearer` und nach Schaltern: Aus `Nutze --token statt …` wird `Nutze --token [ENTFERNT] …`. Ohne Doppelpunkt oder Gleichheitszeichen bleibt der Satz stehen (`Das Passwort ist geändert`), ebenso leere Werte und Angaben wie `true`, `null` oder `string`.
+
+Legt ein Treffer immer wieder den nächsten frei, hört der Filter nach drei Durchläufen auf, einzelne Werte zu ersetzen: Dann verschwindet die ganze Zeile, ab dem fünften Durchlauf der ganze Text. Sonst ließe sich die Laufzeit mit einem konstruierten Text beliebig strecken. In 3 Millionen Zufallstexten waren höchstens drei Durchläufe nötig, der letzte davon nur zur Kontrolle.
 
 ## Neue Muster
 
