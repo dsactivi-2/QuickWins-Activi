@@ -51,3 +51,19 @@ private final class FlippedView: NSView {
     #expect(reveal(y: 800, height: 900) == 800 - space, "höher als die Seite: Anfang")
     #expect(reveal(y: 100, height: 50) == 100 - space, "darüber: ganz sichtbar")
 }
+
+@MainActor @Test func langeFehlermeldungImFormularBrichtUm() {
+    Theme.registerFonts()
+    /// Kleinste Höhe, auf die ein Blatt das Formular zusammendrückt.
+    func height(_ failure: String) -> CGFloat {
+        let draft = EntryDraft(Entry(source: .manual, project: "", summary: ""), isNew: true)
+        draft.failure = failure
+        let editor = EntryEditor(model: SampleData.model([]), draft: draft)
+        return NSHostingController(rootView: editor).sizeThatFits(in: .zero).height
+    }
+    let line = height("Voll.")
+    let example = height(SampleData.UnreadableFile().localizedDescription)
+    let long = height(String(repeating: "Das Laufwerk antwortet nicht. ", count: 10))
+    #expect(example > line)
+    #expect(long > example)
+}

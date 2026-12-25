@@ -28,6 +28,8 @@ struct EntryEditor: View {
                 Label("Nicht gespeichert: \(failure)", systemImage: "exclamationmark.triangle.fill")
                     .font(Theme.bold(14))
                     .foregroundStyle(Theme.red)
+                    // Das Blatt wächst sonst nur um eine Zeile und schneidet den Rest ab.
+                    .fixedSize(horizontal: false, vertical: true)
             }
             field("Projekt", .project) {
                 TextField("Projekt", text: $draft.project, prompt: Text(verbatim: ""))
