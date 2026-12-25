@@ -31,6 +31,7 @@ let package = Package(
         .testTarget(
             name: "QuickWinsCoreTests",
             dependencies: ["QuickWinsCore", .product(name: "GRDB", package: "GRDB.swift")],
+            resources: [.copy("Fixtures")],
             swiftSettings: strict
         ),
     ]
