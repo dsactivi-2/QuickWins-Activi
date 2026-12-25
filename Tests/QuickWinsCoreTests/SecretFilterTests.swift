@@ -16,6 +16,22 @@ private func pem(_ marker: String, _ kind: String) -> String {
     "-----" + marker + " " + kind + "-----"
 }
 
+/// Rechenzeit des eigenen Threads. Anders als die Wanduhr zählt sie nicht mit, wenn andere Tests den Prozessor belegen.
+private func cpuTime(_ work: () -> Void) -> Duration {
+    func now() -> Duration {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return .seconds(time.tv_sec) + .nanoseconds(time.tv_nsec)
+    }
+    let start = now()
+    work()
+    return now() - start
+}
+
+/// Für bis zu 1 MB. Gebraucht wurden auf einem schnellen Mac unter 0,5 s, auf der CI nach der Wanduhr höchstens 2,1 s.
+/// Wächst die Zeit quadratisch, sind es schon auf dem schnellen Mac mehr als 10 s.
+private let linearLimit = Duration.seconds(5)
+
 private let privateKey = "PRIVATE" + " KEY"
 
 /// Je Zeile ein Schlüssel in Teilen.
@@ -476,8 +492,8 @@ func schalterOhneWertBleiben(_ text: String) {
 func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
     let text = String(repeating: part, count: 1_000_000 / part.utf8.count)
     var result = ""
-    let time = ContinuousClock().measure { result = redact(text + "u:" + fake(9) + "@h") }
-    #expect(time < .seconds(2))
+    let time = cpuTime { result = redact(text + "u:" + fake(9) + "@h") }
+    #expect(time < linearLimit)
     #expect(result == text + removed + "@h")
 }
 
@@ -490,8 +506,8 @@ func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
     let text = "Vorher\nAnfang " + chain(200) + " Ende\nNachher"
     #expect(redact(text) == "Vorher\n\(removed)\nNachher")
     var once = ""
-    let time = ContinuousClock().measure { once = redact(chain(10_000)) }
-    #expect(time < .seconds(2))
+    let time = cpuTime { once = redact(chain(10_000)) }
+    #expect(time < linearLimit)
     #expect(redact(once) == once)
 }
 
@@ -505,12 +521,12 @@ func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
             let text =
                 String(repeating: name, count: 20_000 / name.utf8.count)
                 + String(repeating: tail, count: 20_000)
-            let time = ContinuousClock().measure { _ = redact(text) }
+            let time = cpuTime { _ = redact(text) }
             #expect(time < .seconds(1), "\(name) \(tail)")
         }
     }
     // Erst bei dieser Länge fällt auf, wenn jedes `bearer` den Rest neu liest.
-    let time = ContinuousClock().measure {
+    let time = cpuTime {
         _ = redact(String(repeating: "bearer=", count: 20_000))
     }
     #expect(time < .seconds(1), "bearer")
@@ -733,7 +749,7 @@ func langeFolgenLassenNichtsStehen(_ count: Int) {
         "https://host:8080/a,", "null | ", "--", "--password ", "--password \"", "--token null | ",
         "a_KEY=",
     ])
-func einMegabyteUnterZweiSekunden(_ part: String) {
+func einMegabyteBrauchtNurLineareZeit(_ part: String) {
     // Der Text muss auch dann ganz gefiltert werden, wenn der ungünstige Teil davor steht.
     let openings =
         part.utf8.count < 3
@@ -743,8 +759,8 @@ func einMegabyteUnterZweiSekunden(_ part: String) {
         let text = prefix + String(repeating: part, count: 1_000_000 / part.utf8.count)
         let secret = "ghp" + "_" + fake(36)
         var result = ""
-        let time = ContinuousClock().measure { result = redact(text + "\n" + secret) }
-        #expect(time < .seconds(2), "\(prefix) \(part): \(time)")
+        let time = cpuTime { result = redact(text + "\n" + secret) }
+        #expect(time < linearLimit, "\(prefix) \(part): \(time)")
         #expect(!result.contains(secret), "\(prefix) \(part)")
         print("ZEIT", time, prefix.debugDescription, part.debugDescription)
     }
