@@ -1,0 +1,112 @@
+import AppKit
+import QuickWinsCore
+import SwiftUI
+
+struct EntryEditor: View {
+    let model: DiaryModel
+    @Bindable var draft: EntryDraft
+    @FocusState private var focus: Field?
+
+    private enum Field { case project, summary, openItems }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.square) {
+            VStack(alignment: .leading, spacing: Theme.square / 2) {
+                Text(draft.isNew ? "Neuer Eintrag" : "Eintrag bearbeiten")
+                    .font(Theme.handwriting(22))
+                    .foregroundStyle(Theme.pen)
+                    .accessibilityAddTraits(.isHeader)
+                Text(
+                    "\(draft.original.createdAt.fullTitle), \(draft.original.createdAt.timeTitle) Uhr"
+                        + " · \(draft.original.source.title)"
+                )
+                .font(Theme.text(13))
+                .foregroundStyle(Theme.inkSoft)
+                DoubleRule()
+            }
+            if let failure = draft.failure {
+                Label("Nicht gespeichert: \(failure)", systemImage: "exclamationmark.triangle.fill")
+                    .font(Theme.bold(14))
+                    .foregroundStyle(Theme.red)
+                    // Das Blatt wächst sonst nur um eine Zeile und schneidet den Rest ab.
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            field("Projekt", .project) {
+                TextField("Projekt", text: $draft.project, prompt: Text(verbatim: ""))
+                    .textFieldStyle(.plain)
+                    .accessibilityLabel("Projekt")
+                    .padding(5)
+            }
+            field("Was wurde erledigt? (Pflichtfeld)", .summary) {
+                editor($draft.summary, "Was wurde erledigt? Pflichtfeld", height: 130)
+            }
+            field("Noch offen, ein Punkt je Zeile", .openItems) {
+                editor($draft.openItems, "Noch offen, ein Punkt je Zeile", height: 80)
+            }
+            HStack(spacing: Theme.square / 2) {
+                Text("⌘S sichert, Esc bricht ab")
+                    .font(Theme.text(12))
+                    .foregroundStyle(Theme.inkSoft)
+                Spacer()
+                Button("Abbrechen", role: .cancel, action: model.cancelDraft)
+                    .buttonStyle(InkButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                Button("Sichern") { model.save(draft) }
+                    .buttonStyle(InkButtonStyle(isPrimary: true))
+                    .keyboardShortcut("s")
+                    .disabled(!draft.canSave)
+            }
+        }
+        .padding(Theme.square * 1.5)
+        .frame(width: 560)
+        .background(Paper(showsMargin: false))
+        .onChange(of: draft.failure) { _, failure in
+            guard let failure else { return }
+            AccessibilityNotification.Announcement("Nicht gespeichert: \(failure)").post()
+        }
+        .interactiveDismissDisabled()
+        .alert("Änderungen verwerfen?", isPresented: $draft.asksToDiscard) {
+            // Die Eingabetaste behält den Text, ⌘D verwirft wie in anderen Mac-Programmen.
+            Button("Weiter bearbeiten", role: .cancel) {}.keyboardShortcut(.defaultAction)
+            Button("Verwerfen (⌘D)") { model.draft = nil }.keyboardShortcut("d")
+        } message: {
+            Text("Der geänderte Text geht dabei verloren.")
+        }
+    }
+
+    private func field(_ label: String, _ field: Field, @ViewBuilder content: () -> some View)
+        -> some View
+    {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(Theme.bold(13))
+                .foregroundStyle(Theme.ink)
+                .accessibilityHidden(true)
+            content()
+                .font(Theme.text())
+                .foregroundStyle(Theme.ink)
+                .focused($focus, equals: field)
+                .padding(4)
+                .background(Theme.paper)
+                .overlay { Rectangle().strokeBorder(Theme.inkSoft, lineWidth: 1) }
+                .modifier(FocusFrame(isFocused: focus == field))
+        }
+    }
+
+    /// Tab wechselt das Feld, statt einen Tabulator einzufügen. Sonst käme man ohne Maus nicht weiter.
+    private func editor(_ text: Binding<String>, _ label: String, height: CGFloat) -> some View {
+        TextEditor(text: text)
+            .scrollContentBackground(.hidden)
+            .lineSpacing(4)
+            .frame(height: height)
+            .accessibilityLabel(label)
+            .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) { press in
+                if press.modifiers.contains(.shift) {
+                    NSApp.keyWindow?.selectPreviousKeyView(nil)
+                } else {
+                    NSApp.keyWindow?.selectNextKeyView(nil)
+                }
+                return .handled
+            }
+    }
+}

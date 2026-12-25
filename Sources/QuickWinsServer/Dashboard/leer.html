@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hier beginnt dein Tagebuch – Tagebuch</title>
+    <link rel="stylesheet" href="notizbuch.css">
+</head>
+<body>
+    <div class="cover">
+        <a class="skip" href="#inhalt">Zum Inhalt springen</a>
+        <p class="label"><span>Tagebuch</span></p>
+        <nav aria-label="Bereiche">
+            <ul>
+                <li><a href="index.html" aria-current="page">Übersicht</a></li>
+                <li><a href="eintraege.html">Einträge</a></li>
+                <li><a href="geraete.html">Geräte und Agenten</a></li>
+                <li><a href="abgleich.html">Abgleich</a></li>
+            </ul>
+        </nav>
+    </div>
+    <main class="page" id="inhalt" tabindex="-1">
+        <header>
+            <h1>Hier beginnt dein Tagebuch</h1>
+            <p class="soft">Noch keine Einträge</p>
+        </header>
+        <section aria-labelledby="eintraege">
+            <h2 id="eintraege">Einträge</h2>
+            <p>Noch steht nichts drin. Sobald eine Sitzung mit einem verbundenen Agenten endet, erscheint hier ein Eintrag.</p>
+        </section>
+        <section aria-labelledby="geraete">
+            <h2 id="geraete">Geräte und Agenten</h2>
+            <p>Noch ist nichts verbunden.</p>
+        </section>
+        <section aria-labelledby="abgleich">
+            <h2 id="abgleich">Abgleich</h2>
+            <p>Noch hat kein Gerät Einträge abgeglichen. Bis dahin bleiben alle Einträge auf dem jeweiligen Mac.</p>
+        </section>
+    </main>
+</body>
+</html>

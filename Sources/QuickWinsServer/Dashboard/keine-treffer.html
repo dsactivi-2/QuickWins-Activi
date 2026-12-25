@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Nichts gefunden – Tagebuch</title>
+    <link rel="stylesheet" href="notizbuch.css">
+</head>
+<body>
+    <div class="cover">
+        <a class="skip" href="#inhalt">Zum Inhalt springen</a>
+        <p class="label"><span>Tagebuch</span></p>
+        <nav aria-label="Bereiche">
+            <ul>
+                <li><a href="index.html">Übersicht</a></li>
+                <li><a href="eintraege.html" aria-current="page">Einträge</a></li>
+                <li><a href="geraete.html">Geräte und Agenten</a></li>
+                <li><a href="abgleich.html">Abgleich</a></li>
+            </ul>
+        </nav>
+    </div>
+    <main class="page" id="inhalt" tabindex="-1">
+        <header>
+            <h1>Nichts gefunden</h1>
+            <p class="soft">Suche nach „Gewächshaus“</p>
+        </header>
+        <form action="eintraege.html" method="get" role="search">
+            <div>
+                <label for="suche">Suchbegriff</label>
+                <input id="suche" name="suche" type="search" value="Gewächshaus">
+            </div>
+            <div>
+                <label for="projekt">Projekt</label>
+                <select id="projekt" name="projekt">
+                    <option value="">Alle</option>
+                    <option>haushaltsbuch</option>
+                    <option>vereinsheft</option>
+                    <option>werkstatt-und-lager-inventarverwaltung-mit-sehr-langem-projektnamen</option>
+                    <option>wetterstation</option>
+                </select>
+            </div>
+            <div>
+                <label for="quelle">Quelle</label>
+                <select id="quelle" name="quelle">
+                    <option value="">Alle</option>
+                    <option value="claude-code">Claude Code</option>
+                    <option value="codex">Codex</option>
+                    <option value="hermes">Hermes</option>
+                    <option value="pi">Pi</option>
+                    <option value="chatgpt">ChatGPT</option>
+                    <option value="claude-ai">Claude</option>
+                    <option value="manual">Von Hand</option>
+                </select>
+            </div>
+            <button type="submit">Suchen</button>
+        </form>
+        <section aria-labelledby="hinweis">
+            <h2 id="hinweis">Kein passender Eintrag</h2>
+            <p>Kein Eintrag passt zu Suchbegriff und Filtern. Versuche es mit weniger Wörtern oder stelle Projekt und Quelle auf „Alle“.</p>
+            <p><a href="eintraege.html">Alle Einträge zeigen</a></p>
+        </section>
+    </main>
+</body>
+</html>

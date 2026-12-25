@@ -1,0 +1,433 @@
+/* Dieselben Farbwerte stehen in Sources/QuickWinsApp/Theme.swift, scripts/test_design.py vergleicht beide. */
+:root {
+    color-scheme: light dark;
+    --paper: light-dark(#FBFCFE, #1D222B);
+    --grid: light-dark(#E1E8F1, #29303C);
+    --ink: light-dark(#1B2130, #E9E7DF);
+    --ink-soft: light-dark(#4F586B, #B0B7C5);
+    --pen: light-dark(#22409A, #A9BDFF);
+    --red: light-dark(#B4232C, #FF9C95);
+    --cover: light-dark(#20232B, #0E1015);
+    --cover-ink: light-dark(#F3F2EE, #E9E7DF);
+    --cover-soft: light-dark(#B9BDC8, #A5ABB8);
+    --cover-red: light-dark(#C22F38, #9E2830);
+
+    /* Ein Karo. Alle Abstände sind Vielfache davon oder die Hälfte. */
+    --square: 20px;
+    --margin: 140px;
+    --handwriting: "Playwrite DE Grund", cursive;
+}
+
+@font-face {
+    font-family: "Playwrite DE Grund";
+    src: url("schriften/PlaywriteDEGrund-Regular.ttf") format("truetype");
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Atkinson Hyperlegible Next";
+    src: url("schriften/AtkinsonHyperlegibleNext-Regular.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Atkinson Hyperlegible Next";
+    src: url("schriften/AtkinsonHyperlegibleNext-Bold.woff2") format("woff2");
+    font-weight: 700;
+    font-display: swap;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: 236px minmax(0, 1fr);
+    color: var(--ink);
+    /* Buchdeckel mit roten Ecken auf der Außenseite */
+    background:
+        linear-gradient(to bottom left, var(--cover-red) 50%, transparent 50.5%) top right / 40px 40px no-repeat,
+        linear-gradient(to top left, var(--cover-red) 50%, transparent 50.5%) bottom right / 40px 40px no-repeat,
+        var(--cover);
+    font: 400 1rem/1.6 "Atkinson Hyperlegible Next", system-ui, sans-serif;
+    overflow-wrap: anywhere;
+}
+
+a {
+    color: var(--pen);
+    text-underline-offset: 3px;
+}
+
+:focus-visible {
+    outline: 3px solid var(--pen);
+    outline-offset: 3px;
+    border-radius: 2px;
+}
+
+h1,
+h2 {
+    font-family: var(--handwriting);
+    font-weight: 400;
+    color: var(--pen);
+    margin: 0;
+}
+
+h1 {
+    font-size: 1.75rem;
+    line-height: 1.6;
+}
+
+h2 {
+    font-size: 1.125rem;
+}
+
+h3,
+h4,
+p,
+ul,
+dl,
+dd {
+    margin: 0;
+    padding: 0;
+}
+
+h3 {
+    font-size: 1.0625rem;
+}
+
+/* Deckel mit Etikett und Navigation */
+
+.cover {
+    color: var(--cover-ink);
+    padding: var(--square) calc(var(--square) / 2);
+}
+
+.cover :focus-visible {
+    outline-color: var(--cover-ink);
+}
+
+.label {
+    padding: 4px;
+    background: var(--paper);
+    color: var(--pen);
+    font: 400 1.25rem/1.6 var(--handwriting);
+    text-align: center;
+}
+
+.label span {
+    display: block;
+    border: 1.5px solid var(--red);
+    padding: 4px;
+}
+
+.cover ul {
+    list-style: none;
+    margin-top: var(--square);
+}
+
+.cover a {
+    display: block;
+    padding: 8px 12px;
+    border-left: 4px solid transparent;
+    color: var(--cover-ink);
+    text-decoration: none;
+}
+
+.cover a:hover {
+    text-decoration: underline;
+}
+
+.cover a[aria-current] {
+    background: var(--paper);
+    border-color: var(--red);
+    color: var(--ink);
+    font-weight: 700;
+}
+
+.cover a[aria-current]:focus-visible {
+    outline-offset: 2px;
+}
+
+.skip {
+    position: absolute;
+    z-index: 1;
+    left: 10px;
+    top: -100px;
+    padding: 8px 12px;
+    background: var(--paper);
+}
+
+/* Muss mehr wiegen als `.cover a`, sonst steht helle Schrift auf hellem Papier. */
+.cover .skip {
+    color: var(--pen);
+}
+
+.skip:focus {
+    top: 10px;
+}
+
+/* Kariertes Papier mit rotem Rand */
+
+.page {
+    margin: 10px 10px 10px 0;
+    padding: 30px var(--square) 60px calc(var(--margin) + var(--square));
+    border-radius: 2px;
+    background:
+        linear-gradient(var(--red), var(--red)) calc(var(--margin) - 1px) 0 / 1.5px 100% no-repeat,
+        linear-gradient(to right, transparent 19px, var(--grid) 19px) 0 0 / 20px 20px,
+        linear-gradient(to bottom, transparent 19px, var(--grid) 19px) 0 0 / 20px 20px,
+        var(--paper);
+}
+
+.page:focus {
+    outline: none;
+}
+
+.page > * {
+    max-width: 720px;
+}
+
+.page > header {
+    max-width: none;
+    padding-bottom: calc(var(--square) / 2);
+    border-bottom: 6px double var(--red);
+}
+
+.page > section {
+    margin-top: calc(var(--square) * 2);
+}
+
+.page > p,
+section > p {
+    margin-top: calc(var(--square) / 2);
+}
+
+.soft {
+    color: var(--ink-soft);
+}
+
+.notice {
+    padding: var(--square);
+    border: 2px solid var(--red);
+    background: var(--paper);
+}
+
+.notice h2 {
+    color: var(--red);
+}
+
+/* Einträge: Uhrzeit und Quelle am Rand, Text rechts davon */
+
+.entry {
+    position: relative;
+    margin-top: var(--square);
+    padding-top: 2px;
+    /* Platz für Uhrzeit und Quelle am Rand, auch wenn der Text fehlt */
+    min-height: 3.75rem;
+}
+
+.entry > .meta {
+    position: absolute;
+    top: 2px;
+    right: calc(100% + 30px);
+    width: 110px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+}
+
+.meta time {
+    font-weight: 700;
+}
+
+.stamp {
+    padding: 0 6px;
+    border: 1px solid currentcolor;
+    border-radius: 2px;
+    color: var(--ink-soft);
+    font-size: 0.8125rem;
+}
+
+.entry .text {
+    margin-top: 6px;
+    white-space: pre-line;
+}
+
+.entry h4 {
+    margin: 10px 0 0;
+    color: var(--red);
+    font-size: 0.875rem;
+}
+
+.open {
+    list-style: none;
+}
+
+.entry .open + p {
+    margin-top: 6px;
+}
+
+.open li {
+    position: relative;
+    padding-left: 22px;
+    margin-top: 4px;
+}
+
+.open li::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0.45em;
+    width: 12px;
+    height: 12px;
+    border: 1.5px solid var(--red);
+}
+
+/* Listen wie in einem Kassenbuch: Bezeichnung links, Wert rechts */
+
+.ledger > div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--square);
+    padding: 7px 0;
+    border-bottom: 1px solid var(--ink-soft);
+}
+
+.ledger dt {
+    min-width: 0;
+}
+
+.ledger dd {
+    flex: none;
+    max-width: 60%;
+    font-weight: 700;
+    text-align: right;
+}
+
+.items {
+    list-style: none;
+}
+
+.items > li {
+    margin-top: var(--square);
+}
+
+.items .problem {
+    color: var(--red);
+}
+
+.versions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--square);
+    margin-top: calc(var(--square) / 2);
+}
+
+.versions > div {
+    min-width: 0;
+    padding: calc(var(--square) / 2);
+    border: 1px solid var(--ink-soft);
+    background: var(--paper);
+}
+
+/* Formulare */
+
+form {
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr auto;
+    gap: var(--square) calc(var(--square) / 2);
+    align-items: end;
+    margin-top: var(--square);
+}
+
+form label {
+    display: block;
+    font-weight: 700;
+    font-size: 0.875rem;
+}
+
+input,
+select,
+button,
+.button {
+    width: 100%;
+    min-height: 40px;
+    padding: 6px 10px;
+    border: 1px solid var(--ink-soft);
+    border-radius: 2px;
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+}
+
+button,
+.button {
+    display: inline-block;
+    width: auto;
+    padding: 6px 16px;
+    border: 1.5px solid var(--pen);
+    background: var(--pen);
+    color: var(--paper);
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+button:hover,
+.button:hover {
+    text-decoration: underline;
+}
+
+@media (max-width: 760px) {
+    :root {
+        --margin: 14px;
+    }
+
+    body {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto 1fr;
+    }
+
+    .cover {
+        padding-bottom: 10px;
+    }
+
+    .cover ul {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+        margin-top: 10px;
+    }
+
+    .page {
+        margin: 0 10px 10px;
+        padding: var(--square) 14px 40px 28px;
+    }
+
+    h1 {
+        font-size: 1.375rem;
+    }
+
+    .entry {
+        min-height: 0;
+    }
+
+    .entry > .meta {
+        position: static;
+        width: auto;
+        flex-direction: row;
+        align-items: center;
+    }
+
+    form,
+    .versions {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

@@ -1,6 +1,6 @@
 # Architektur
 
-Zielbild. Fertig sind bisher das gemeinsame Modell, der Speicher und der Leser für Claude Code, der Rest entsteht über die Issues.
+Zielbild. Fertig sind bisher das gemeinsame Modell, der Speicher, der Leser für Claude Code und das [Design](design.md) von App und Dashboard mit Beispieldaten, der Rest entsteht über die Issues.
 
 ```mermaid
 flowchart LR

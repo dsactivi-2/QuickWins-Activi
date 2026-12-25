@@ -275,32 +275,33 @@ private func peakMemory() throws -> Int {
     #endif
 }
 
-@Test func hundertMegabyteWerdenZeilenweiseGelesen() throws {
-    try withFolder { folder in
-        let file = folder.appending(path: "gross.jsonl")
-        try Data().write(to: file)
-        let handle = try FileHandle(forWritingTo: file)
-        let output = String(repeating: "x", count: 100_000)
-        let toolLine =
-            #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":""#
-            + output + #""}]}}"# + "\n"
-        let block = Data((userLine("Frage") + "\n" + toolLine).utf8)
-        for _ in 0..<1_000 { try handle.write(contentsOf: block) }
-        // Eine einzelne Zeile über der Grenze darf den Speicher ebenfalls nicht füllen.
-        let part = Data(repeating: UInt8(ascii: "x"), count: 1_000_000)
-        for _ in 0..<100 { try handle.write(contentsOf: part) }
-        try handle.write(contentsOf: Data(("\n" + userLine("Ende")).utf8))
-        try handle.close()
+/// Eigener Prozess, weil die Spitze für den ganzen Prozess gilt und parallele Tests sonst mitzählen.
+@Test func hundertMegabyteWerdenZeilenweiseGelesen() async {
+    await #expect(processExitsWith: .success) {
+        try withFolder { folder in
+            let file = folder.appending(path: "gross.jsonl")
+            try Data().write(to: file)
+            let handle = try FileHandle(forWritingTo: file)
+            let output = String(repeating: "x", count: 100_000)
+            let toolLine =
+                #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":""#
+                + output + #""}]}}"# + "\n"
+            let block = Data((userLine("Frage") + "\n" + toolLine).utf8)
+            for _ in 0..<1_000 { try handle.write(contentsOf: block) }
+            // Eine einzelne Zeile über der Grenze darf den Speicher ebenfalls nicht füllen.
+            let part = Data(repeating: UInt8(ascii: "x"), count: 1_000_000)
+            for _ in 0..<100 { try handle.write(contentsOf: part) }
+            try handle.write(contentsOf: Data(("\n" + userLine("Ende")).utf8))
+            try handle.close()
 
-        let before = try peakMemory()
-        let start = ContinuousClock.now
-        let result = try ClaudeCodeReader().read(file)
-        let growth = (try peakMemory() - before) / 1_000_000
-        print("200 MB gelesen: Spitze +\(growth) MB, \(ContinuousClock.now - start)")
+            let before = try peakMemory()
+            let result = try ClaudeCodeReader().read(file)
+            let growth = (try peakMemory() - before) / 1_000_000
 
-        #expect(result.session.messages.count == 1_001)
-        #expect(result.session.messages.last?.text == "Ende")
-        #expect(result.skippedLines == 1)
-        #expect(growth < 60)
+            #expect(result.session.messages.count == 1_001)
+            #expect(result.session.messages.last?.text == "Ende")
+            #expect(result.skippedLines == 1)
+            #expect(growth < 60)
+        }
     }
 }
