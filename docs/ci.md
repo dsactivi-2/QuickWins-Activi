@@ -33,3 +33,5 @@ swift format lint --strict --recursive Package.swift Sources Tests
 swift test
 python3 -m unittest discover -s scripts
 ```
+
+Unter Linux braucht der Bau das Paket `libsqlite3-dev`, siehe [ADR 0003](adr/0003-grdb-fuer-sqlite.md).
