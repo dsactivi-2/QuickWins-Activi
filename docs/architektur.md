@@ -1,6 +1,6 @@
 # Architektur
 
-Zielbild. Fertig ist bisher nur das gemeinsame Modell, der Rest entsteht über die Issues.
+Zielbild. Fertig sind bisher das gemeinsame Modell und der Speicher, der Rest entsteht über die Issues.
 
 ```mermaid
 flowchart LR
@@ -33,6 +33,18 @@ flowchart LR
 4. Die Antwort wird noch einmal gefiltert und gespeichert. Gleiche Sitzung bedeutet gleicher Eintrag. Hast du ihn von Hand geändert oder gelöscht, bleibt er unverändert.
 
 Der Umweg über einen Auftrag ist nötig, weil Claude Code einem Hook aus einem Plugin am Sitzungsende nur 1,5 Sekunden gibt ([Dokumentation](https://code.claude.com/docs/en/hooks), geprüft am 24.12.2026).
+
+## Speicher
+
+`Store` öffnet ein Tagebuch, genau eine SQLite-Datei. Mehrere Prozesse dürfen gleichzeitig schreiben, SQLite reiht sie hintereinander ein.
+
+- **Automatik:** `upsert` erkennt den Eintrag an `source` und `sessionID` und fasst von Hand geänderte oder gelöschte Einträge nicht an.
+- **Von Hand:** `update` und `delete` setzen `isEditedByHand`. Gelöschte Einträge verlieren ihren Inhalt, die Zeile bleibt als Markierung.
+- **Lesen:** `get` und `list` zeigen keine gelöschten Einträge. `changes(since:)` liefert auch sie, sortiert nach Nummer.
+- **Rechte:** Neue Dateien bekommen 0600, neue Ordner 0700.
+- **Schema:** Die Version steht in `PRAGMA user_version`. Eine Datei mit neuerer Version lehnt `Store` ab.
+
+Die Wahl von GRDB und dem Journal begründet [ADR 0003](adr/0003-grdb-fuer-sqlite.md).
 
 ## Abgleich
 
