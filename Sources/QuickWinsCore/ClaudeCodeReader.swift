@@ -59,10 +59,11 @@ private func projectName(_ folder: URL) -> String {
     }
     // Von Hand angelegt: `.git` ist eine Datei mit „gitdir: <repo>/.git/worktrees/<name>“.
     var root = folder
-    while root.path != "/",
-        !FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path)
-    {
-        root.deleteLastPathComponent()
+    while !FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path) {
+        let parent = root.deletingLastPathComponent()
+        // Bei `/` und nach `..` wird der Pfad nicht kürzer, sonst endet die Suche nie.
+        guard parent.path.count < root.path.count else { break }
+        root = parent
     }
     let marker = "gitdir: "
     if let link = try? String(contentsOf: root.appendingPathComponent(".git"), encoding: .utf8),
@@ -213,47 +214,72 @@ private func userMessage(_ content: Content) -> Session.Message? {
 }
 
 /// Entfernt Systemblöcke am Anfang und am Ende. Im Text zitierte Tags bleiben stehen.
+/// Sucht die Tags nur einmal, damit die Zeit auch bei Tausenden Blöcken linear wächst.
 private func withoutSystemBlocks(_ raw: String) -> String {
-    var text = withoutLeadingBlocks(raw)
-    if !ranges("^<(\(systemTags))[ >]", in: text).isEmpty { return "" }  // Block ohne Ende
-    // Am Ende muss ein Block auf einer eigenen Zeile beginnen, sonst ist er ein Zitat.
-    while let start = ranges("\n<(\(systemTags))[ >]", in: text).last(where: {
-        withoutLeadingBlocks(String(text[$0.lowerBound...])).isEmpty
-    }) {
-        text = text[..<start.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    return text
-}
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let pattern = try? Regex("</?(\(systemTags))[ >]") else { return text }
+    let tags = text.ranges(of: pattern)
+    let isEnd = tags.map { text[$0].hasPrefix("</") }
+    let ends = blockEnds(tags.map { text[$0].drop { "</".contains($0) }.dropLast() }, isEnd)
 
-private func withoutLeadingBlocks(_ raw: String) -> String {
-    var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    while let open = ranges("^<(\(systemTags))[ >]", in: text).first,
-        let end = blockEnd(tag: text[open].dropFirst().dropLast(), in: text)
-    {
-        text = text[end...].trimmingCharacters(in: .whitespacesAndNewlines)
+    let scalars = text.unicodeScalars
+    let spaces = CharacterSet.whitespacesAndNewlines
+    var start = text.startIndex
+    var stop = text.endIndex
+    func endOfBlock(_ tag: Int) -> Int? {
+        [ends[tag].matching, ends[tag].first].compactMap(\.self)
+            .first { tags[$0].upperBound <= stop }
     }
-    return text
-}
+    func skipSpaces(after tag: Int) -> String.Index {
+        scalars[tags[tag].upperBound..<stop].firstIndex { !spaces.contains($0) } ?? stop
+    }
 
-/// Ende des Blocks, mit dem `text` beginnt. Er kann gleiche Tags enthalten. Geht deren Zahl
-/// nicht auf, gilt das erste Ende-Tag, damit kein Nutzertext verloren geht.
-private func blockEnd(tag: Substring, in text: String) -> String.Index? {
-    var depth = 0
-    var firstEnd: String.Index?
-    for range in ranges("</?\(tag)[ >]", in: text) {
-        if text[range].hasPrefix("</") {
-            depth -= 1
-            firstEnd = firstEnd ?? range.upperBound
-            if depth == 0 { return range.upperBound }
-        } else {
-            depth += 1
+    var next = 0
+    while next < tags.count, tags[next].lowerBound == start, !isEnd[next] {
+        guard let end = endOfBlock(next) else { return "" }
+        start = skipSpaces(after: end)
+        next = end + 1
+    }
+
+    // Von hinten: Folgen auf ein Tag bis `stop` nur Systemblöcke? Je Ende-Tag einmal geprüft.
+    var onlyBlocksFrom = Array(repeating: false, count: tags.count + 1)
+    var onlyBlocksAfter: [Int: Bool] = [:]
+    for tag in tags.indices.dropFirst(next).reversed() where !isEnd[tag] {
+        guard tags[tag].upperBound <= stop, let end = endOfBlock(tag) else { continue }
+        if onlyBlocksAfter[end] == nil {
+            let rest = skipSpaces(after: end)
+            onlyBlocksAfter[end] =
+                rest == stop
+                || (end + 1 < tags.count && tags[end + 1].lowerBound == rest
+                    && onlyBlocksFrom[end + 1])
+        }
+        onlyBlocksFrom[tag] = onlyBlocksAfter[end] == true
+        // Der Block muss auf einer eigenen Zeile beginnen, sonst ist er ein Zitat.
+        if onlyBlocksFrom[tag], text[text.index(before: tags[tag].lowerBound)] == "\n" {
+            let last = scalars[start..<tags[tag].lowerBound].lastIndex { !spaces.contains($0) }
+            stop = last.map(scalars.index(after:)) ?? start
         }
     }
-    return firstEnd
+    return String(text[start..<stop])
 }
 
-private func ranges(_ pattern: String, in text: String) -> [Range<String.Index>] {
-    (try? Regex(pattern)).map { text.ranges(of: $0) } ?? []
+/// Je Start-Tag das passende Ende-Tag und das erste gleichnamige danach. Das erste gilt, wenn die
+/// Zahl der Tags nicht aufgeht, damit kein Nutzertext verloren geht.
+private func blockEnds(_ names: [Substring], _ isEnd: [Bool]) -> [(matching: Int?, first: Int?)] {
+    var ends: [(matching: Int?, first: Int?)] = Array(repeating: (nil, nil), count: names.count)
+    var open: [Substring: [Int]] = [:]
+    for (tag, name) in names.enumerated() {
+        if !isEnd[tag] {
+            open[name, default: []].append(tag)
+        } else if let start = open[name]?.popLast() {
+            ends[start].matching = tag
+        }
+    }
+    var nextEnd: [Substring: Int] = [:]
+    for (tag, name) in names.enumerated().reversed() {
+        if isEnd[tag] { nextEnd[name] = tag } else { ends[tag].first = nextEnd[name] }
+    }
+    return ends
 }
 
 /// Text ohne Systemanteile oder `nil`, wenn nichts vom Nutzer übrig bleibt.

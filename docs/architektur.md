@@ -42,7 +42,7 @@ Je Programm gibt es eine Umsetzung von `TranscriptReader`. Sie liefert eine `Ses
 
 - **Mit dabei:** Nachrichten, die während der Arbeit eintreffen, und eigene Befehle wie `/pruefen nur die Einheiten`.
 - **Nicht dabei:** Tool-Ausgaben, Gedanken, Systemtexte, Zusammenfassungen von Claude Code, Unteragenten, eingebaute Befehle wie `/model` und Shell-Befehle mit `!`.
-- **Systemblöcke** wie `<system-reminder>` verschwinden am Anfang einer Nachricht und am Ende, wenn sie dort auf einer eigenen Zeile beginnen. Im Text zitierte Tags bleiben.
+- **Systemblöcke** wie `<system-reminder>` verschwinden am Anfang einer Nachricht und am Ende, wenn sie dort auf einer eigenen Zeile beginnen. Im Text zitierte Tags bleiben. Beginnt ein Textblock mit einem Systemtag ohne Ende-Tag, entfällt er ganz.
 - **Projekt:** Name des Ordners, in dem die Sitzung begann. In einem Git-Worktree, auch in dessen Unterordnern, zählt der Ordner des Hauptrepos.
 - **Neue Zeilentypen:** Das Format ist intern und kann sich mit jeder Version ändern. Unbekannte Typen zählen als übersprungen. Steigt die Zahl nach einem Update, muss der Leser angepasst werden.
 

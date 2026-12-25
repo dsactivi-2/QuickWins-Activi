@@ -85,6 +85,58 @@ func zitierteTagsBleibenErhalten(text: String) throws {
     #expect(try userText(text) == text)
 }
 
+private final class Box<T>: @unchecked Sendable {
+    var result: Result<T, any Error>?
+}
+
+/// Führt `body` in einem eigenen Thread aus, damit ein Hänger den Testlauf nicht blockiert.
+private func withinTenSeconds<T>(_ body: @escaping @Sendable () throws -> T) throws -> T {
+    let box = Box<T>()
+    let done = DispatchSemaphore(value: 0)
+    Thread.detachNewThread {
+        box.result = Result { try body() }
+        done.signal()
+    }
+    try #require(done.wait(timeout: .now() + 10) == .success, "länger als 10 Sekunden")
+    return try #require(box.result).get()
+}
+
+private let reminder = "<system-reminder>x</system-reminder>\n"
+
+/// Eingabe und erwarteter Text je Fall.
+private let longMessages = [
+    "mitten": (
+        "Frage\n" + String(repeating: reminder, count: 300) + "danach",
+        "Frage\n" + String(repeating: reminder, count: 300) + "danach"
+    ),
+    "Anfang": (String(repeating: reminder, count: 4_000) + "Frage", "Frage"),
+    "Ende": ("Frage\n" + String(repeating: reminder, count: 4_000), "Frage"),
+    "verschachtelt": (
+        "Frage\n" + String(repeating: "<system-reminder>\n", count: 4_000)
+            + String(repeating: "</system-reminder>\n", count: 4_000),
+        "Frage"
+    ),
+    "ohne Ende": (
+        "Frage" + String(repeating: "\n<system-reminder>", count: 8_000),
+        "Frage" + String(repeating: "\n<system-reminder>", count: 8_000)
+    ),
+]
+
+@Test(.serialized, arguments: longMessages.keys.sorted())
+func vieleSystembloeckeBremsenNicht(name: String) throws {
+    let (text, expected) = try #require(longMessages[name])
+    let start = ContinuousClock.now
+    let result = try withinTenSeconds { try userText(text) }
+    print("Systemblöcke \(name): \(ContinuousClock.now - start)")
+    let isExpected = result == expected  // hält den langen Text aus der Fehlermeldung heraus
+    #expect(isExpected)
+}
+
+@Test(arguments: ["/..", "/../..", "/w/../..", "demo/Kern"])
+func sucheNachGitEndetFuerJedenPfad(cwd: String) throws {
+    _ = try withinTenSeconds { try project(cwd: cwd) }
+}
+
 @Test func alleTextbloeckeUndNurTextbloecke() throws {
     let content =
         #"[{"type":"text","text":"eins"},{"type":"neu","text":"intern"},"#
