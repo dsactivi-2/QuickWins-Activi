@@ -1,6 +1,6 @@
 # Architektur
 
-Zielbild. Fertig ist bisher nur das gemeinsame Modell, der Rest entsteht über die Issues.
+Zielbild. Fertig sind bisher das gemeinsame Modell und der Leser für Claude Code, der Rest entsteht über die Issues.
 
 ```mermaid
 flowchart LR
@@ -33,6 +33,17 @@ flowchart LR
 4. Die Antwort wird noch einmal gefiltert und gespeichert. Gleiche Sitzung bedeutet gleicher Eintrag. Hast du ihn von Hand geändert oder gelöscht, bleibt er unverändert.
 
 Der Umweg über einen Auftrag ist nötig, weil Claude Code einem Hook aus einem Plugin am Sitzungsende nur 1,5 Sekunden gibt ([Dokumentation](https://code.claude.com/docs/en/hooks), geprüft am 24.12.2026).
+
+## Transkripte lesen
+
+Je Programm gibt es eine Umsetzung von `TranscriptReader`. Sie liefert eine `Session` und daneben die Zahl der übersprungenen Zeilen. Gelesen wird zeilenweise. Zeilen über 16 MiB werden verworfen und mitgezählt.
+
+`ClaudeCodeReader` übernimmt nur Text, den der Nutzer an den Assistenten schreibt, und dessen Antworten:
+
+- **Mit dabei:** Nachrichten, die während der Arbeit eintreffen, und eigene Befehle wie `/pruefen nur die Einheiten`.
+- **Nicht dabei:** Tool-Ausgaben, Gedanken, Systemtexte, Zusammenfassungen von Claude Code, Unteragenten, eingebaute Befehle wie `/model` und Shell-Befehle mit `!`.
+- **Projekt:** Name des Ordners, in dem die Sitzung begann. Bei einem Git-Worktree zählt der Ordner des Hauptrepos.
+- **Neue Zeilentypen:** Das Format ist intern und kann sich mit jeder Version ändern. Unbekannte Typen zählen als übersprungen. Steigt die Zahl nach einem Update, muss der Leser angepasst werden.
 
 ## Abgleich
 

@@ -26,6 +26,7 @@ let package = Package(
         .testTarget(
             name: "QuickWinsCoreTests",
             dependencies: ["QuickWinsCore"],
+            resources: [.copy("Fixtures")],
             swiftSettings: strict
         ),
     ]

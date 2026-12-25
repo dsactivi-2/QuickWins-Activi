@@ -1,0 +1,172 @@
+import Foundation
+import Testing
+
+@testable import QuickWinsCore
+
+/// Eigener Ordner je Test, wird am Ende gelöscht.
+private func withFolder<T>(_ body: (URL) throws -> T) throws -> T {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    return try body(folder)
+}
+
+private func read(_ text: String) throws -> TranscriptResult {
+    try withFolder { folder in
+        let file = folder.appending(path: "sitzung.jsonl")
+        try Data(text.utf8).write(to: file)
+        return try ClaudeCodeReader().read(file)
+    }
+}
+
+private func userLine(_ text: String, cwd: String = "/w/demo") -> String {
+    #"{"type":"user","cwd":"\#(cwd)","sessionId":"s1","timestamp":"2026-01-02T03:04:05.000Z","#
+        + #""message":{"role":"user","content":"\#(text)"}}"#
+}
+
+private func project(cwd: String) throws -> String {
+    try read(userLine("Hallo", cwd: cwd)).session.project
+}
+
+@Test func nurNachrichtenVonNutzerUndAssistent() throws {
+    let file = try #require(
+        Bundle.module.url(forResource: "Fixtures/claude-code", withExtension: "jsonl"))
+    let result = try ClaudeCodeReader().read(file)
+
+    #expect(
+        result.session.messages == [
+            .init(role: .user, text: "Baue die Vorhersage für morgen ein."),
+            .init(role: .assistant, text: "Ich sehe mir den Code an."),
+            .init(role: .user, text: "Bitte auch den Wind anzeigen."),
+            .init(role: .user, text: "So soll es aussehen."),
+            .init(role: .user, text: "/pruefen nur die Einheiten"),
+            .init(role: .assistant, text: "Vorhersage und Wind sind drin, alle Tests grün."),
+        ])
+    #expect(result.session.source == .claudeCode)
+    #expect(result.session.id == "11111111-2222-4333-8444-555555555555")
+    // Ein späterer Wechsel in einen Unterordner ändert das Projekt nicht.
+    #expect(result.session.project == "wetter-app")
+    // Letzte Nachricht der Fixture: 2026-01-02T03:24:00.500Z
+    #expect(result.session.endedAt == Date(timeIntervalSince1970: 1_767_324_240.5))
+    #expect(result.skippedLines == 0)
+}
+
+@Test func systemtextVorDerNachrichtWirdEntfernt() throws {
+    let result = try read(
+        [
+            userLine("<system-reminder>intern</system-reminder>\\nEchte Frage"),
+            userLine("<bash-input>ls</bash-input>"),
+            userLine("<bash-stdout>a</bash-stdout><bash-stderr></bash-stderr>"),
+            userLine("<background-result kind='x'>Ausgabe</background-result>"),
+            userLine("<system-reminder>ohne Ende"),
+            userLine("Was bedeutet <system-reminder>?"),
+        ].joined(separator: "\n"))
+    #expect(
+        result.session.messages.map(\.text) == ["Echte Frage", "Was bedeutet <system-reminder>?"])
+}
+
+@Test func projektnameAusArbeitsordnerUndWorktree() throws {
+    #expect(try project(cwd: "/w/demo") == "demo")
+    #expect(try project(cwd: "/w/demo/.claude/worktrees/issue-1") == "demo")
+    #expect(try project(cwd: "/w/demo/.claude/worktrees/a/.claude/worktrees/b") == "demo")
+
+    // Von Hand angelegte Worktrees verweisen über eine Datei `.git` auf das Repo.
+    let links = [
+        ("/w/demo/.git/worktrees/x", "demo"),
+        ("../demo/.git/worktrees/x", "demo"),
+        ("/w/demo.git/worktrees/x", "demo"),
+        ("../.git/modules/modul", "ordner"),
+    ]
+    for (gitdir, expected) in links {
+        let name = try withFolder { folder in
+            let tree = folder.appending(path: "ordner")
+            try FileManager.default.createDirectory(at: tree, withIntermediateDirectories: true)
+            try Data("gitdir: \(gitdir)\n".utf8).write(to: tree.appending(path: ".git"))
+            return try project(cwd: tree.path)
+        }
+        #expect(name == expected, "\(gitdir)")
+    }
+}
+
+@Test func kaputteUndUnbekannteZeilenWerdenGezaehlt() throws {
+    let result = try read(
+        [
+            userLine("eins"),
+            "kein JSON",
+            #"["Liste"]"#,
+            #"{"ohne":"type"}"#,
+            #"{"type":"ganz-neu","text":"unbekannt"}"#,
+            #"{"type":"user","message":{"role":"user","content":42}}"#,
+            "",
+            userLine("zwei"),
+            #"{"type":"user","message":{"role":"us"#,
+        ].joined(separator: "\n"))
+    #expect(result.session.messages.map(\.text) == ["eins", "zwei"])
+    #expect(result.skippedLines == 6)
+}
+
+@Test func letzteZeileOhneUmbruchWirdGelesen() throws {
+    let result = try read(userLine("eins") + "\n" + userLine("zwei"))
+    #expect(result.session.messages.map(\.text) == ["eins", "zwei"])
+    #expect(result.skippedLines == 0)
+}
+
+@Test func leereSitzungErgibtSessionOhneNachrichten() throws {
+    let empty = try read("")
+    #expect(empty.session.messages.isEmpty)
+    #expect(empty.session.id == "sitzung")
+    #expect(empty.session.project.isEmpty)
+    #expect(abs(empty.session.endedAt.timeIntervalSinceNow) < 60)
+    #expect(empty.skippedLines == 0)
+
+    let onlyMetadata = try read(#"{"type":"mode","mode":"normal","sessionId":"s1"}"#)
+    #expect(onlyMetadata.session.messages.isEmpty)
+    #expect(onlyMetadata.session.id == "s1")
+}
+
+@Test func fehlendeDateiMeldetFehler() {
+    #expect(throws: (any Error).self) {
+        try ClaudeCodeReader().read(URL(filePath: "/gibt/es/nicht.jsonl"))
+    }
+}
+
+/// Höchster Speicherbedarf des Testprozesses in Byte.
+private func peakMemory() -> Int {
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    #if canImport(Darwin)
+        return usage.ru_maxrss
+    #else
+        return usage.ru_maxrss * 1024
+    #endif
+}
+
+@Test func hundertMegabyteWerdenZeilenweiseGelesen() throws {
+    try withFolder { folder in
+        let file = folder.appending(path: "gross.jsonl")
+        try Data().write(to: file)
+        let handle = try FileHandle(forWritingTo: file)
+        let output = String(repeating: "x", count: 100_000)
+        let toolLine =
+            #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":""#
+            + output + #""}]}}"# + "\n"
+        let block = Data((userLine("Frage") + "\n" + toolLine).utf8)
+        for _ in 0..<1_000 { try handle.write(contentsOf: block) }
+        // Eine einzelne Zeile über der Grenze darf den Speicher ebenfalls nicht füllen.
+        let part = Data(repeating: UInt8(ascii: "x"), count: 1_000_000)
+        for _ in 0..<100 { try handle.write(contentsOf: part) }
+        try handle.write(contentsOf: Data(("\n" + userLine("Ende")).utf8))
+        try handle.close()
+
+        let before = peakMemory()
+        let start = ContinuousClock.now
+        let result = try ClaudeCodeReader().read(file)
+        let growth = (peakMemory() - before) / 1_000_000
+        print("200 MB gelesen: Spitze +\(growth) MB, \(ContinuousClock.now - start)")
+
+        #expect(result.session.messages.count == 1_001)
+        #expect(result.session.messages.last?.text == "Ende")
+        #expect(result.skippedLines == 1)
+        #expect(growth < 60)
+    }
+}
