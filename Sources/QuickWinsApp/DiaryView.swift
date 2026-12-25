@@ -85,18 +85,18 @@ private struct SearchField: View {
                 .foregroundStyle(Theme.coverSoft)
                 .accessibilityHidden(true)
             TextField("", text: $text)
-            .textFieldStyle(.plain)
-            .foregroundStyle(Theme.coverInk)
-            .tint(Theme.coverInk)
-            .accessibilityLabel("Einträge durchsuchen")
-            .background(alignment: .leading) {
-                // Den eigenen Platzhalter dimmt macOS unter den nötigen Kontrast.
-                if text.isEmpty {
-                    Text("Suchen").foregroundStyle(Theme.coverSoft).accessibilityHidden(true)
+                .textFieldStyle(.plain)
+                .foregroundStyle(Theme.coverInk)
+                .tint(Theme.coverInk)
+                .accessibilityLabel("Einträge durchsuchen")
+                .background(alignment: .leading) {
+                    // Den eigenen Platzhalter dimmt macOS unter den nötigen Kontrast.
+                    if text.isEmpty {
+                        Text("Suchen").foregroundStyle(Theme.coverSoft).accessibilityHidden(true)
+                    }
                 }
-            }
-            .focused($isFocused)
-            .onExitCommand { text = "" }
+                .focused($isFocused)
+                .onExitCommand { text = "" }
             if !text.isEmpty {
                 Button("Suche leeren", systemImage: "xmark.circle.fill") { text = "" }
                     .labelStyle(.iconOnly)
