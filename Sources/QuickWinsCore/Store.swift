@@ -38,16 +38,22 @@ public struct Store: Sendable {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
-        // Gleich mit 0600 anlegen, SQLite überträgt die Rechte auf seine Nebendateien.
+        // Neu mit 0600 anlegen, SQLite überträgt die Rechte auf seine Nebendateien.
         // O_EXCL: Eine vorhandene Datei hier zu öffnen und zu schließen löst die Sperren von SQLite.
         let descriptor = open(url.path, O_CREAT | O_EXCL | O_RDWR, 0o600)
         if descriptor >= 0 {
             close(descriptor)
-        } else if errno != EEXIST {
+        } else if errno == EEXIST {
+            if !FileManager.default.fileExists(atPath: url.path) {
+                // Symlink ohne Ziel: SQLite würde das Ziel für andere lesbar anlegen.
+                throw StoreError.missingLinkTarget(url.path)
+            }
+            // Auch eine vorhandene Datei darf neue Einträge nicht für andere Benutzer freigeben.
+            if chmod(url.path, 0o600) != 0 {
+                throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+            }
+        } else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
-        } else if !FileManager.default.fileExists(atPath: url.path) {
-            // Symlink ohne Ziel: SQLite würde das Ziel für andere lesbar anlegen.
-            throw StoreError.missingLinkTarget(url.path)
         }
 
         var configuration = Configuration()
@@ -138,8 +144,8 @@ public struct Store: Sendable {
         let entries = try database.read { try request.fetchAll($0) }.map(\.entry)
 
         guard let text, !text.isEmpty else { return entries }
-        // LIKE kennt Groß- und Kleinschreibung nur für ASCII, "Öffnen" fände "öffnen" nicht.
-        // shortcut: liest alle passenden Zeilen, bei spürbar langsamer Suche auf FTS5 umstellen
+        // Bewusst in Erinnerung statt mit LIKE: LIKE kennt Groß- und Kleinschreibung nur für
+        // ASCII, "Öffnen" fände "öffnen" nicht. Bei spürbar langsamer Suche auf FTS5 umstellen.
         return entries.filter { entry in
             [entry.summary, entry.openItems].contains {
                 $0.range(of: text, options: .caseInsensitive) != nil

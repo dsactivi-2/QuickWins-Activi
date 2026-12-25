@@ -199,6 +199,19 @@ private func writeInChildProcess(_ name: String, waitingFor other: String, folde
     #expect(try permissions(diary.file.path + "-shm") == 0o600)
 }
 
+@Test func vorhandeneDateiWirdBeimOeffnenAuf0600Beschraenkt() throws {
+    let diary = TemporaryDiary()
+    try diary.open().upsert(entry("vorher"))
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o644], ofItemAtPath: diary.file.path)
+    #expect(try permissions(diary.file.path) == 0o644)
+
+    let store = try diary.open()
+    #expect(try permissions(diary.file.path) == 0o600)
+    try store.upsert(entry("nachher", session: "s"))
+    #expect(try permissions(diary.file.path) == 0o600)
+}
+
 @Test func neuereSchemaversionWirdUnveraendertAbgelehnt() throws {
     let diary = TemporaryDiary()
     try diary.open().upsert(entry())
