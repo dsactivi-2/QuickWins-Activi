@@ -1,6 +1,6 @@
 # Architektur
 
-Zielbild. Fertig ist bisher nur das gemeinsame Modell, der Rest entsteht über die Issues.
+Zielbild. Fertig sind bisher das gemeinsame Modell und das [Design](design.md) von App und Dashboard mit Beispieldaten, der Rest entsteht über die Issues.
 
 ```mermaid
 flowchart LR

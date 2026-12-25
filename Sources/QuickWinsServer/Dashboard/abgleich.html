@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Stand des Abgleichs – Tagebuch</title>
+    <link rel="stylesheet" href="notizbuch.css">
+</head>
+<body>
+    <div class="cover">
+        <a class="skip" href="#inhalt">Zum Inhalt springen</a>
+        <p class="label"><span>Tagebuch</span></p>
+        <nav aria-label="Bereiche">
+            <ul>
+                <li><a href="index.html">Übersicht</a></li>
+                <li><a href="eintraege.html">Einträge</a></li>
+                <li><a href="geraete.html">Geräte und Agenten</a></li>
+                <li><a href="abgleich.html" aria-current="page">Abgleich</a></li>
+            </ul>
+        </nav>
+    </div>
+    <main class="page" id="inhalt" tabindex="-1">
+        <header>
+            <h1>Stand des Abgleichs</h1>
+            <p class="soft">Geprüft heute, 15:10 Uhr</p>
+        </header>
+        <section class="notice" aria-labelledby="problem">
+            <h2 id="problem">Ein Gerät gleicht nicht ab</h2>
+            <p>Der Mac mini in der Werkstatt hat sich seit vier Tagen nicht gemeldet. Prüfe, ob er eingeschaltet und mit dem Internet verbunden ist. Seine Einträge bleiben auf dem Gerät und werden nachgeholt.</p>
+        </section>
+        <section aria-labelledby="geraete">
+            <h2 id="geraete">Je Gerät</h2>
+            <ul class="items">
+                <li>
+                    <h3>MacBook im Büro</h3>
+                    <dl class="ledger">
+                        <div><dt>Letzter Abgleich</dt><dd>heute, 15:06 Uhr</dd></div>
+                        <div><dt>Wartende Änderungen</dt><dd>0</dd></div>
+                    </dl>
+                </li>
+                <li>
+                    <h3>Mac mini in der Werkstatt mit der langen Bezeichnung</h3>
+                    <p class="problem">Nicht erreichbar</p>
+                    <dl class="ledger">
+                        <div><dt>Letzter Abgleich</dt><dd>Montag, 21. Dezember, 18:32 Uhr</dd></div>
+                        <div><dt>Wartende Änderungen</dt><dd>unbekannt</dd></div>
+                    </dl>
+                </li>
+            </ul>
+        </section>
+        <section aria-labelledby="konflikte">
+            <h2 id="konflikte">Konfliktkopien</h2>
+            <p>Diese Einträge wurden auf zwei Geräten gleichzeitig geändert. Es gilt die Fassung, die zuerst auf dem Server ankam. Die andere bleibt als Kopie erhalten.</p>
+            <ul class="items">
+                <li>
+                    <h3>haushaltsbuch, 24. Dezember, 10:20 Uhr</h3>
+                    <div class="versions">
+                        <div>
+                            <h4>Gültige Fassung</h4>
+                            <p class="soft">MacBook im Büro</p>
+                            <p>Monatsübersicht nach Kategorien gebaut und mit den Belegen vom November geprüft.</p>
+                        </div>
+                        <div>
+                            <h4>Konfliktkopie</h4>
+                            <p class="soft">Mac mini in der Werkstatt mit der langen Bezeichnung</p>
+                            <p>Monatsübersicht nach Kategorien gebaut.</p>
+                        </div>
+                    </div>
+                </li>
+            </ul>
+        </section>
+    </main>
+</body>
+</html>

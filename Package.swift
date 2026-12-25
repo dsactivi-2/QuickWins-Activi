@@ -30,3 +30,31 @@ let package = Package(
         ),
     ]
 )
+
+// SwiftUI gibt es nur auf dem Mac. Unter Linux fehlt das Ziel, damit `swift test` dort läuft.
+#if os(macOS)
+    package.targets += [
+        .executableTarget(
+            name: "QuickWinsApp",
+            dependencies: ["QuickWinsCore"],
+            exclude: ["Info.plist"],
+            resources: [.copy("Fonts")],
+            swiftSettings: strict,
+            // Ohne eingebettete Info.plist zeigt macOS die Standardmenüs auf Englisch.
+            linkerSettings: [
+                .unsafeFlags(
+                    ["-sectcreate", "__TEXT", "__info_plist"].flatMap { ["-Xlinker", $0] }
+                        + [
+                            "-Xlinker",
+                            "\(Context.packageDirectory)/Sources/QuickWinsApp/Info.plist",
+                        ]
+                )
+            ]
+        ),
+        .testTarget(
+            name: "QuickWinsAppTests",
+            dependencies: ["QuickWinsApp", "QuickWinsCore"],
+            swiftSettings: strict
+        ),
+    ]
+#endif

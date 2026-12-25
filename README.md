@@ -2,7 +2,9 @@
 
 Arbeitstagebuch, das sich aus Sitzungen mit Claude Code, Codex, Hermes und Pi selbst füllt. Native Mac-App, dazu ein Dashboard auf dem eigenen Server zum Verwalten und Synchronisieren.
 
-**Stand:** Projektgerüst, Regeln, Prüfungen und Backlog. Die App ist noch nicht gebaut.
+**Stand:** Projektgerüst, Regeln, Prüfungen und Backlog. Dazu das Notizbuch-Design für App und Dashboard mit Beispieldaten, noch ohne Speicher und Server.
+
+`swift run QuickWinsApp` öffnet das Beispiel-Tagebuch auf dem Mac. Die Dashboard-Vorlage liegt unter `Sources/QuickWinsServer/Dashboard/`, `index.html` lässt sich direkt im Browser öffnen.
 
 ## Main-Schutz einschalten
 
@@ -31,5 +33,6 @@ Fertige Issues kommen als Pull Request. Du prüfst und mergst, danach folgt der 
 
 - [Regeln für alle Agenten](CLAUDE.md) und [für den Supervisor](AGENTS.md)
 - [Architektur](docs/architektur.md) und [Entscheidungen](docs/adr)
+- [Design: Farben, Schriften, Abstände](docs/design.md)
 - [Prüfungen und Main-Schutz](docs/ci.md)
 - [Glossar](GLOSSARY.md)

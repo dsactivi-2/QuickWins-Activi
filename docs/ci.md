@@ -3,8 +3,8 @@
 | Job | Prüft |
 | --- | --- |
 | `swift` | Format und Stil, Bauen ohne Warnungen, Tests unter Linux |
-| `macos` | Bauen und Tests unter macOS, dazu ob `Package.resolved` vollständig eingecheckt ist |
-| `projekt` | Backlog-Datei und Einrichtungsskript |
+| `macos` | Bauen und Tests unter macOS, auch der SwiftUI-Ansichten (`QuickWinsApp`), dazu ob `Package.resolved` vollständig eingecheckt ist |
+| `projekt` | Backlog-Datei, Einrichtungsskript, Farben, Kontraste und Dashboard-Vorlage |
 | `secrets` | Gitleaks über die ganze Git-Historie |
 | `abhaengigkeiten` | OSV-Scanner: bekannte Schwachstellen in Paketen, auch wöchentlich. Schlägt fehl, wenn `Package.resolved` fehlt |
 | `workflows` | actionlint und zizmor: Fehler und Sicherheitslücken in Workflows |

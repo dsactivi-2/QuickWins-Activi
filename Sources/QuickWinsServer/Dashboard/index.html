@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Übersicht – Tagebuch</title>
+    <link rel="stylesheet" href="notizbuch.css">
+</head>
+<body>
+    <div class="cover">
+        <a class="skip" href="#inhalt">Zum Inhalt springen</a>
+        <p class="label"><span>Tagebuch</span></p>
+        <nav aria-label="Bereiche">
+            <ul>
+                <li><a href="index.html" aria-current="page">Übersicht</a></li>
+                <li><a href="eintraege.html">Einträge</a></li>
+                <li><a href="geraete.html">Geräte und Agenten</a></li>
+                <li><a href="abgleich.html">Abgleich</a></li>
+            </ul>
+        </nav>
+    </div>
+    <main class="page" id="inhalt" tabindex="-1">
+        <header>
+            <h1>Übersicht</h1>
+            <p class="soft">Freitag, 25. Dezember 2026</p>
+        </header>
+        <section aria-labelledby="heute">
+            <h2 id="heute">Auf einen Blick</h2>
+            <dl class="ledger">
+                <div><dt>Einträge heute</dt><dd>3</dd></div>
+                <div><dt>Einträge insgesamt</dt><dd>7</dd></div>
+                <div><dt>Noch offen</dt><dd>5</dd></div>
+                <div><dt>Letzter Abgleich</dt><dd>heute, 15:06 Uhr</dd></div>
+            </dl>
+        </section>
+        <section aria-labelledby="offen">
+            <h2 id="offen">Noch offen</h2>
+            <ul class="open">
+                <li>Alte Exporte aus 2024 noch einmal einlesen <span class="soft">(vereinsheft)</span></li>
+                <li>Hinweis im Handbuch ergänzen <span class="soft">(vereinsheft)</span></li>
+                <li>Runden bei Fremdwährungen klären <span class="soft">(haushaltsbuch)</span></li>
+                <li>Lieferanten ohne Telefonnummer nachtragen, sobald die Rückmeldung aus dem Einkauf da ist <span class="soft">(werkstatt-und-lager-inventarverwaltung-mit-sehr-langem-projektnamen)</span></li>
+                <li>Etiketten für Regal 7 neu drucken <span class="soft">(werkstatt-und-lager-inventarverwaltung-mit-sehr-langem-projektnamen)</span></li>
+            </ul>
+        </section>
+        <section aria-labelledby="tage">
+            <h2 id="tage">Einträge je Tag</h2>
+            <dl class="ledger">
+                <div><dt>Freitag, 25. Dezember</dt><dd>3</dd></div>
+                <div><dt>Donnerstag, 24. Dezember</dt><dd>2</dd></div>
+                <div><dt>Samstag, 19. Dezember</dt><dd>1</dd></div>
+                <div><dt>Samstag, 21. November</dt><dd>1</dd></div>
+            </dl>
+        </section>
+        <section aria-labelledby="projekte">
+            <h2 id="projekte">Einträge je Projekt</h2>
+            <dl class="ledger">
+                <div><dt>vereinsheft</dt><dd>2</dd></div>
+                <div><dt>wetterstation</dt><dd>2</dd></div>
+                <div><dt>haushaltsbuch</dt><dd>1</dd></div>
+                <div><dt>werkstatt-und-lager-inventarverwaltung-mit-sehr-langem-projektnamen</dt><dd>1</dd></div>
+                <div><dt>Ohne Projekt</dt><dd>1</dd></div>
+            </dl>
+        </section>
+        <section aria-labelledby="quellen">
+            <h2 id="quellen">Einträge je Quelle</h2>
+            <dl class="ledger">
+                <div><dt>Claude Code</dt><dd>1</dd></div>
+                <div><dt>Codex</dt><dd>1</dd></div>
+                <div><dt>Hermes</dt><dd>1</dd></div>
+                <div><dt>Pi</dt><dd>1</dd></div>
+                <div><dt>ChatGPT</dt><dd>1</dd></div>
+                <div><dt>Claude</dt><dd>1</dd></div>
+                <div><dt>Von Hand</dt><dd>1</dd></div>
+            </dl>
+        </section>
+    </main>
+</body>
+</html>

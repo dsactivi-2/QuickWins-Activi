@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Einträge – Tagebuch</title>
+    <link rel="stylesheet" href="notizbuch.css">
+</head>
+<body>
+    <div class="cover">
+        <a class="skip" href="#inhalt">Zum Inhalt springen</a>
+        <p class="label"><span>Tagebuch</span></p>
+        <nav aria-label="Bereiche">
+            <ul>
+                <li><a href="index.html">Übersicht</a></li>
+                <li><a href="eintraege.html" aria-current="page">Einträge</a></li>
+                <li><a href="geraete.html">Geräte und Agenten</a></li>
+                <li><a href="abgleich.html">Abgleich</a></li>
+            </ul>
+        </nav>
+    </div>
+    <main class="page" id="inhalt" tabindex="-1">
+        <header>
+            <h1>Einträge</h1>
+            <p class="soft">7 Einträge · 5 offen</p>
+        </header>
+        <form action="eintraege.html" method="get" role="search">
+            <div>
+                <label for="suche">Suchbegriff</label>
+                <input id="suche" name="suche" type="search">
+            </div>
+            <div>
+                <label for="projekt">Projekt</label>
+                <select id="projekt" name="projekt">
+                    <option value="">Alle</option>
+                    <option>haushaltsbuch</option>
+                    <option>vereinsheft</option>
+                    <option>werkstatt-und-lager-inventarverwaltung-mit-sehr-langem-projektnamen</option>
+                    <option>wetterstation</option>
+                </select>
+            </div>
+            <div>
+                <label for="quelle">Quelle</label>
+                <select id="quelle" name="quelle">
+                    <option value="">Alle</option>
+                    <option value="claude-code">Claude Code</option>
+                    <option value="codex">Codex</option>
+                    <option value="hermes">Hermes</option>
+                    <option value="pi">Pi</option>
+                    <option value="chatgpt">ChatGPT</option>
+                    <option value="claude-ai">Claude</option>
+                    <option value="manual">Von Hand</option>
+                </select>
+            </div>
+            <button type="submit">Suchen</button>
+        </form>
+        <section aria-labelledby="tag-2026-12-25">
+            <h2 id="tag-2026-12-25">Freitag, 25. Dezember 2026</h2>
+            <article class="entry">
+                <h3>vereinsheft</h3>
+                <p class="meta"><time datetime="2026-12-25T09:12">09:12</time> <span class="stamp">Claude Code</span></p>
+                <p class="text">Import der Mitgliederliste repariert. Umlaute in Namen bleiben jetzt erhalten, doppelte Zeilen werden gemeldet statt still übersprungen.</p>
+                <h4>Noch offen</h4>
+                <ul class="open">
+                    <li>Alte Exporte aus 2024 noch einmal einlesen</li>
+                    <li>Hinweis im Handbuch ergänzen</li>
+                </ul>
+            </article>
+            <article class="entry">
+                <h3>wetterstation</h3>
+                <p class="meta"><time datetime="2026-12-25T11:40">11:40</time> <span class="stamp">Codex</span></p>
+                <p class="text">Messwerte werden alle fünf Minuten gesichert. Tests für Stromausfall ergänzt.</p>
+            </article>
+            <article class="entry">
+                <h3>Ohne Projekt</h3>
+                <p class="meta"><time datetime="2026-12-25T15:05">15:05</time> <span class="stamp">Von Hand</span></p>
+                <p class="text">Mit Jana den Ablauf für die Übergabe am Montag besprochen.</p>
+            </article>
+        </section>
+        <section aria-labelledby="tag-2026-12-24">
+            <h2 id="tag-2026-12-24">Donnerstag, 24. Dezember 2026</h2>
+            <article class="entry">
+                <h3>haushaltsbuch</h3>
+                <p class="meta"><time datetime="2026-12-24T10:20">10:20</time> <span class="stamp">Hermes</span></p>
+                <p class="text">Monatsübersicht nach Kategorien gebaut und mit den Belegen vom November geprüft.</p>
+                <h4>Noch offen</h4>
+                <ul class="open">
+                    <li>Runden bei Fremdwährungen klären</li>
+                </ul>
+                <p class="soft">Von Hand geändert</p>
+            </article>
+            <article class="entry">
+                <h3>wetterstation</h3>
+                <p class="meta"><time datetime="2026-12-24T17:48">17:48</time> <span class="stamp">Pi</span></p>
+                <p class="text">Gehäuse vermessen und Halterung für den Regensensor angepasst.</p>
+            </article>
+        </section>
+        <section aria-labelledby="tag-2026-12-19">
+            <h2 id="tag-2026-12-19">Samstag, 19. Dezember 2026</h2>
+            <article class="entry">
+                <h3>vereinsheft</h3>
+                <p class="meta"><time datetime="2026-12-19T14:30">14:30</time> <span class="stamp">ChatGPT</span></p>
+                <p class="text">Drei Varianten für die Einladung zum Sommerfest verglichen, die kurze gewählt.</p>
+            </article>
+        </section>
+        <section aria-labelledby="tag-2026-11-21">
+            <h2 id="tag-2026-11-21">Samstag, 21. November 2026</h2>
+            <article class="entry">
+                <h3>werkstatt-und-lager-inventarverwaltung-mit-sehr-langem-projektnamen</h3>
+                <p class="meta"><time datetime="2026-11-21T08:55">08:55</time> <span class="stamp">Claude</span></p>
+                <p class="text">Bestandsliste vollständig überarbeitet. Jedes Regal hat jetzt eine eigene Kennung, die auf dem Etikett, in der Liste und in der Suche gleich geschrieben wird. Beim Einlesen werden fehlende Angaben markiert, die Zeile bleibt aber erhalten. Die Auswertung zeigt je Regal, was nachbestellt werden muss, und fasst gleiche Artikel aus verschiedenen Lieferungen zusammen. Danach alle 412 Einträge gegen die Papierliste geprüft und elf Abweichungen berichtigt.</p>
+                <h4>Noch offen</h4>
+                <ul class="open">
+                    <li>Lieferanten ohne Telefonnummer nachtragen, sobald die Rückmeldung aus dem Einkauf da ist</li>
+                    <li>Etiketten für Regal 7 neu drucken</li>
+                </ul>
+            </article>
+        </section>
+    </main>
+</body>
+</html>
