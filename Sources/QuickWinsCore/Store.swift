@@ -42,6 +42,7 @@ public struct Store: Sendable {
             attributes: [.posixPermissions: 0o700])
         // Neu mit 0600 anlegen, SQLite überträgt die Rechte auf seine Nebendateien.
         // O_EXCL: Eine vorhandene Datei hier zu öffnen und zu schließen löst die Sperren von SQLite.
+        // 0600 nicht lockern: Kein Test bemerkt das, weil die Rechte später noch gesetzt werden.
         let descriptor = open(url.path, O_CREAT | O_EXCL | O_RDWR, 0o600)
         if descriptor >= 0 {
             close(descriptor)
@@ -190,8 +191,8 @@ public struct Store: Sendable {
             }
         }
         guard version <= schemaVersion else { throw StoreError.newerSchema(version) }
-        // Erst hier: An abgelehnten Dateien ändert QuickWins weder Inhalt noch Rechte. SQLite kann
-        // beim Öffnen aber einen unterbrochenen Schreibvorgang zu Ende bringen.
+        // Erst hier: An abgelehnten Dateien ändert QuickWins weder Inhalt noch Rechte. SQLite selbst
+        // kann beim Öffnen nach einem Absturz aufräumen und dabei Datei und Nebendateien ändern.
         try restrictPermissions(path)
         guard version < schemaVersion else { return }
         try db.execute(
