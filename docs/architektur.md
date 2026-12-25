@@ -1,6 +1,6 @@
 # Architektur
 
-Zielbild. Fertig sind bisher das gemeinsame Modell und der Leser für Claude Code, der Rest entsteht über die Issues.
+Zielbild. Fertig sind bisher das gemeinsame Modell, der Speicher und der Leser für Claude Code, der Rest entsteht über die Issues.
 
 ```mermaid
 flowchart LR
@@ -45,6 +45,18 @@ Je Programm gibt es eine Umsetzung von `TranscriptReader`. Sie liefert eine `Ses
 - **Systemblöcke** wie `<system-reminder>` verschwinden am Anfang einer Nachricht und am Ende, wenn sie dort auf einer eigenen Zeile beginnen. Im Text zitierte Tags bleiben. Beginnt ein Textblock mit einem Systemtag ohne Ende-Tag, entfällt er ganz.
 - **Projekt:** Name des Ordners, in dem die Sitzung begann. In einem Git-Worktree, auch in dessen Unterordnern, zählt der Ordner des Hauptrepos.
 - **Neue Zeilentypen:** Das Format ist intern und kann sich mit jeder Version ändern. Unbekannte Typen zählen als übersprungen. Steigt die Zahl nach einem Update, muss der Leser angepasst werden.
+
+## Speicher
+
+`Store` öffnet ein Tagebuch, genau eine SQLite-Datei. Mehrere Prozesse dürfen gleichzeitig schreiben, SQLite reiht sie hintereinander ein.
+
+- **Automatik:** `upsert` erkennt den Eintrag an `source` und `sessionID` und fasst von Hand geänderte oder gelöschte Einträge nicht an.
+- **Von Hand:** `update` und `delete` setzen `isEditedByHand`. Gelöschte Einträge verlieren ihren Inhalt, die Zeile bleibt als Markierung.
+- **Lesen:** `get` und `list` zeigen keine gelöschten Einträge. `changes(since:)` liefert auch sie, sortiert nach Nummer.
+- **Rechte:** Die Tagebuchdatei bekommt 0600 (auch beim Öffnen einer vorhandenen Datei), neue Ordner 0700. Schon vorhandene Nebendateien bekommen ebenfalls 0600, Symlinks und Ordner an ihrer Stelle lässt `Store` unberührt. An Dateien, die `Store` ablehnt, ändert QuickWins weder Inhalt noch Rechte. SQLite selbst räumt beim Öffnen aber nach einem Absturz auf: Ein unterbrochener Schreibvorgang wird zurückgenommen, bei Dateien im WAL-Modus werden festgeschriebene Änderungen in die Hauptdatei übernommen. Dabei können sich die Bytes der Datei ändern und Nebendateien (`-journal`, `-wal`, `-shm`) entstehen oder verschwinden. Festgeschriebene Daten bleiben erhalten.
+- **Schema:** Ein Tagebuch trägt in `PRAGMA application_id` die feste Kennung `0x5157494E` („QWIN“), die Version steht in `PRAGMA user_version`. `Store` öffnet Dateien mit Kennung, aktueller Version und Tabelle `entry`, eine leere Datei wird zum neuen Tagebuch. Alles andere, auch Dateien mit der Kennung, aber fremdem Inhalt, lehnt `Store` als fremd ab; eine Datei mit der Kennung und neuerer Version meldet eine neuere Version. Wer `Source` erweitert, erhöht die Schemaversion, weil ältere Programme die neue Quelle sonst nicht lesen können.
+
+Die Wahl von GRDB und dem Journal begründet [ADR 0003](adr/0003-grdb-fuer-sqlite.md).
 
 ## Abgleich
 
