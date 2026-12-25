@@ -26,6 +26,47 @@ import Testing
     #expect(probes(in: page) == 61)
 }
 
+private struct DiaryHost: View {
+    let model: DiaryModel
+    @FocusState private var isSearchFocused: Bool
+
+    var body: some View { DiaryView(model: model, isSearchFocused: $isSearchFocused) }
+}
+
+@MainActor @Test func nochOffenStehtRechtsOderUnterDenEintraegen() {
+    Theme.registerFonts()
+    /// Breite der Einträge und Höhe ihrer ganzen Seite.
+    func page(_ width: CGFloat, openItems: String) -> CGSize {
+        let entry = Entry(source: .codex, project: "p", summary: "s", openItems: openItems)
+        let host = NSHostingView(rootView: DiaryHost(model: SampleData.model([entry])))
+        // Die Seitenhöhe steht erst nach einem Durchlauf in einem Fenster fest. Es bleibt unsichtbar.
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 720), styleMask: .borderless,
+            backing: .buffered, defer: true)
+        window.contentView = host
+        window.setContentSize(NSSize(width: width, height: 720))
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        func scrollViews(in view: NSView) -> [NSScrollView] {
+            ((view as? NSScrollView).map { [$0] } ?? [])
+                + view.subviews.flatMap { scrollViews(in: $0) }
+        }
+        let views = scrollViews(in: host).filter { !($0.documentView is NSTableView) }
+        #expect(views.count == 1)
+        return CGSize(
+            width: views.first?.frame.width ?? 0,
+            height: views.first?.documentView?.frame.height ?? 0)
+    }
+    let wide = (with: page(1040, openItems: "Test"), without: page(1040, openItems: ""))
+    #expect(wide.with.width == wide.without.width - 271, "breit: rechte Spalte mit Trennlinie")
+
+    // So viele Punkte, dass die Seite höher wird als das Fenster.
+    let many = String(repeating: "Test\n", count: 20)
+    let narrow = (with: page(760, openItems: many), without: page(760, openItems: ""))
+    #expect(narrow.with.width == narrow.without.width)
+    #expect(narrow.with.height > narrow.without.height + 400, "schmal: unter den Einträgen")
+}
+
 private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }

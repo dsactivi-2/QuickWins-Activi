@@ -2,17 +2,32 @@ import AppKit
 import QuickWinsCore
 import SwiftUI
 
+/// Ein offener Punkt mit dem Projekt seines Eintrags.
+struct OpenItem: Equatable {
+    var text: String
+    var project: String
+
+    static func all(in entries: [Entry]) -> [OpenItem] {
+        entries.flatMap { entry in
+            entry.openLines.map { OpenItem(text: $0, project: entry.projectTitle) }
+        }
+    }
+}
+
 /// Eine Seite mit allen Einträgen eines Tages.
 struct DayPage: View {
     let day: DiaryDay
+    var openItems: [OpenItem] = []
     let edit: (Entry) -> Void
 
+    private var subtitle: String {
+        let entries = counted(day.entries.count, "Eintrag", "Einträge")
+        guard day.openCount > 0 else { return entries }
+        return "\(entries), \(counted(day.openCount, "Punkt", "Punkte")) offen"
+    }
+
     var body: some View {
-        NotebookPage(
-            title: day.date.dayTitle,
-            subtitle: ([String(Calendar.current.component(.year, from: day.date))] + day.counts)
-                .joined(separator: " · ")
-        ) {
+        EntryPage(title: day.date.dayTitle, subtitle: subtitle, openItems: openItems) {
             ForEach(day.entries) { EntryRow(entry: $0, edit: edit) }
         }
     }
@@ -20,26 +35,29 @@ struct DayPage: View {
 
 struct SearchPage: View {
     let model: DiaryModel
+    let results: [DiaryDay]
+    let openItems: [OpenItem]
 
     var body: some View {
-        let results = model.results
         let count = results.reduce(0) { $0 + $1.entries.count }
         let title = count == 0 ? "Nichts gefunden" : counted(count, "Treffer", "Treffer")
-        NotebookPage(
-            title: title,
-            subtitle: "Suche nach „\(model.searchText.trimmed)“"
+        EntryPage(
+            title: title, subtitle: "Suche nach „\(model.searchText.trimmed)“", openItems: openItems
         ) {
             if results.isEmpty {
+                Line()
                 Text("Kein Eintrag enthält alle diese Wörter. Versuche es mit weniger Wörtern.")
                     .font(Theme.text())
+                    .lineSpacing(5)
                     .foregroundStyle(Theme.ink)
-                    .padding(.leading, Theme.marginWidth + Theme.square)
+                    .padding(.vertical, Theme.square)
             }
             ForEach(results) { day in
                 Text(day.date.fullTitle)
-                    .font(Theme.handwriting(17))
-                    .foregroundStyle(Theme.pen)
-                    .padding(.leading, Theme.marginWidth + Theme.square)
+                    .font(Theme.text())
+                    .foregroundStyle(Theme.soft)
+                    .padding(.top, Theme.square)
+                    .padding(.bottom, Theme.square / 2)
                     .accessibilityAddTraits(.isHeader)
                 ForEach(day.entries) { EntryRow(entry: $0, edit: model.edit) }
             }
@@ -50,10 +68,11 @@ struct SearchPage: View {
     }
 }
 
-/// Papier, Überschrift und Doppelstrich, darunter der Inhalt.
-private struct NotebookPage<Content: View>: View {
+/// Überschrift und Einträge, im schmalen Fenster darunter die offenen Punkte.
+private struct EntryPage<Content: View>: View {
     let title: String
     let subtitle: String
+    let openItems: [OpenItem]
     @ViewBuilder let content: Content
     @StateObject private var scroller = PageScroller()
 
@@ -64,28 +83,106 @@ private struct NotebookPage<Content: View>: View {
             // shortcut: baut alle Einträge auf (1000 Treffer 2 bis 4,4 s, 10.000 rund 37 s). Mit #15
             // braucht es eine Obergrenze mit „Weitere anzeigen“, auch für Tage mit sehr vielen
             // Einträgen, und eine kurze Verzögerung beim Tippen in der Suche.
-            VStack(alignment: .leading, spacing: Theme.square * 1.5) {
-                VStack(alignment: .leading, spacing: Theme.square / 2) {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
                     Text(title)
-                        .font(Theme.handwriting(28))
-                        .foregroundStyle(Theme.pen)
+                        .font(Theme.bold(27))
+                        .tracking(-0.5)
+                        .foregroundStyle(Theme.title)
                         .accessibilityAddTraits(.isHeader)
                     Text(subtitle)
-                        .font(Theme.text(14))
-                        .foregroundStyle(Theme.inkSoft)
-                    DoubleRule()
+                        .font(Theme.text())
+                        .foregroundStyle(Theme.soft)
+                        .padding(.top, 6)
+                        .padding(.bottom, 14)
+                    content
                 }
-                .padding(.leading, Theme.marginWidth + Theme.square)
-                content
+                .padding(.top, 18)
+                .padding(.bottom, Theme.square)
+                .padding(.horizontal, Theme.edge)
+                if !openItems.isEmpty {
+                    Line()
+                    OpenList(items: openItems)
+                        .padding(.vertical, 22)
+                        .padding(.horizontal, Theme.edge)
+                }
             }
-            .padding(.vertical, Theme.square * 1.5)
-            .padding(.trailing, Theme.square)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(ScrollProbe(scroller: scroller))
         }
-        .background(Paper())
         // Sonst springt Tab nach dem letzten Eintrag mitten in die Seite statt zur Suche.
         .focusSection()
         .onKeyPress(keys: Set(PageScroller.steps.keys)) { scroller.scroll($0.key) }
+    }
+}
+
+/// „Noch offen“ rechts neben den Einträgen.
+struct OpenPanel: View {
+    let items: [OpenItem]
+    @FocusState private var isFocused: Bool
+    @StateObject private var scroller = PageScroller()
+
+    var body: some View {
+        // Nur eine zu lange Liste braucht den Fokus, sonst wäre ihr Ende ohne Maus nicht erreichbar.
+        ViewThatFits(in: .vertical) {
+            OpenList(items: items)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 24)
+            // Zusammen mit dem Platz für den Fokusrahmen dieselben Abstände wie oben.
+            ScrollView {
+                OpenList(items: items)
+                    .padding(.vertical, 24)
+                    .padding(.horizontal, 18)
+                    .background(ScrollProbe(scroller: scroller))
+            }
+            .focusable()
+            .focused($isFocused)
+            .onKeyPress(keys: Set(PageScroller.steps.keys)) { scroller.scroll($0.key) }
+            .modifier(FocusFrame(isFocused: isFocused))
+            .padding(6)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// Alle offenen Punkte mit ihrem Projekt. Die Kästchen sind nur Anzeige.
+private struct OpenList: View {
+    let items: [OpenItem]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Noch offen")
+                .font(Theme.bold(17))
+                .foregroundStyle(Theme.title)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.bottom, Theme.square / 2)
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                Line()
+                HStack(alignment: .top, spacing: 15) {
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(Theme.soft, lineWidth: 1.5)
+                        .frame(width: 17, height: 17)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.text)
+                            .font(Theme.text())
+                            .lineSpacing(5)
+                            .foregroundStyle(Theme.ink)
+                        Text(item.project)
+                            .font(Theme.text(14))
+                            .foregroundStyle(Theme.soft)
+                    }
+                    .textSelection(.enabled)
+                }
+                .padding(.vertical, 13)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isStaticText)
+                .accessibilityLabel("\(item.text), Projekt: \(item.project)")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Noch offen")
     }
 }
 
@@ -142,7 +239,7 @@ struct ScrollProbe: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 
-/// Uhrzeit und Quelle stehen am Rand, der Eintrag rechts davon.
+/// Projekt und Uhrzeit, darunter der Text, unten die Quelle.
 struct EntryRow: View {
     let entry: Entry
     let edit: (Entry) -> Void
@@ -151,54 +248,44 @@ struct EntryRow: View {
     @StateObject private var scroller = PageScroller()
 
     var body: some View {
-        HStack(alignment: .top, spacing: Theme.square * 1.5) {
-            VStack(alignment: .trailing, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(entry.projectTitle)
+                    .font(Theme.bold(17))
+                    .foregroundStyle(Theme.title)
+                    .accessibilityLabel("Projekt: \(entry.projectTitle)")
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
                 Text(entry.createdAt.timeTitle)
-                    .font(Theme.bold())
-                    .foregroundStyle(Theme.ink)
-                    .accessibilityLabel("\(entry.createdAt.timeTitle) Uhr")
-                Text(entry.source.title)
-                    .font(Theme.text(12))
-                    .foregroundStyle(Theme.inkSoft)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.inkSoft, lineWidth: 1)
-                    }
-                    .accessibilityLabel("Quelle: \(entry.source.title)")
-            }
-            .frame(width: Theme.marginWidth - Theme.square, alignment: .trailing)
-
-            VStack(alignment: .leading, spacing: Theme.square / 2) {
-                HStack(alignment: .firstTextBaseline, spacing: Theme.square / 2) {
-                    Text(entry.projectTitle)
-                        .font(Theme.bold(16))
-                        .accessibilityLabel("Projekt: \(entry.projectTitle)")
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
-                    Button("Bearbeiten") { edit(entry) }
-                        .buttonStyle(.plain)
-                        .font(Theme.text(13))
-                        .underline()
-                        .foregroundStyle(Theme.pen)
-                        .focused($isButtonFocused)
-                        .accessibilityLabel("Eintrag zu \(entry.projectTitle) bearbeiten")
-                }
-                Text(entry.summary)
                     .font(Theme.text())
-                    .lineSpacing(5)
-                    .textSelection(.enabled)
-                if !entry.openLines.isEmpty { openItems }
+                    .foregroundStyle(Theme.soft)
+                    .accessibilityLabel("\(entry.createdAt.timeTitle) Uhr")
+            }
+            Text(entry.summary)
+                .font(Theme.text())
+                .lineSpacing(5)
+                .foregroundStyle(Theme.ink)
+                .textSelection(.enabled)
+                .frame(maxWidth: 610, alignment: .leading)
+                .padding(.top, 6)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(entry.source.title)
+                    .accessibilityLabel("Quelle: \(entry.source.title)")
                 if entry.isEditedByHand && entry.source != .manual {
                     Text("Von Hand geändert")
-                        .font(Theme.text(12))
-                        .foregroundStyle(Theme.inkSoft)
                 }
+                Spacer(minLength: 0)
+                Button("Bearbeiten") { edit(entry) }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.accent)
+                    .focused($isButtonFocused)
+                    .accessibilityLabel("Eintrag zu \(entry.projectTitle) bearbeiten")
             }
-            .foregroundStyle(Theme.ink)
-            .frame(maxWidth: 680, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .font(Theme.text(14))
+            .foregroundStyle(Theme.soft)
+            .padding(.top, 10)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Eintrag, \(entry.createdAt.timeTitle) Uhr, \(entry.projectTitle)")
         .accessibilityAction(named: "Bearbeiten") { edit(entry) }
@@ -209,27 +296,11 @@ struct EntryRow: View {
         .onChange(of: isFocused) { if isFocused { scroller.reveal() } }
         .onChange(of: isButtonFocused) { if isButtonFocused { scroller.reveal() } }
         .modifier(FocusFrame(isFocused: isFocused))
-        .padding(.leading, Theme.square / 2)
+        .padding(.vertical, Theme.square)
+        .overlay(alignment: .top) { Line() }
         .onKeyPress(.return) {
             edit(entry)
             return .handled
-        }
-    }
-
-    private var openItems: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Noch offen")
-                .font(Theme.bold(13))
-                .foregroundStyle(Theme.red)
-            ForEach(Array(entry.openLines.enumerated()), id: \.offset) { _, line in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Rectangle()
-                        .strokeBorder(Theme.red, lineWidth: 1.5)
-                        .frame(width: 11, height: 11)
-                        .accessibilityHidden(true)
-                    Text(line).font(Theme.text()).lineSpacing(5).textSelection(.enabled)
-                }
-            }
         }
     }
 }

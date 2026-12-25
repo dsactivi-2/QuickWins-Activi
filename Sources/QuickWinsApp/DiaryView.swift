@@ -1,43 +1,59 @@
 import QuickWinsCore
 import SwiftUI
 
-/// Das aufgeschlagene Notizbuch: links der Deckel mit Suche und Tagen, rechts die Seite.
+/// Links Zeichen, „Neuer Eintrag“ und Tage, in der Mitte Suche und Einträge, rechts die offenen Punkte.
 struct DiaryView: View {
     @Bindable var model: DiaryModel
     @FocusState.Binding var isSearchFocused: Bool
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(width: 236)
-            page
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(.rect(cornerRadius: 2))
-                .padding([.vertical, .trailing], Theme.square / 2)
+        GeometryReader { window in
+            let isNarrow = window.size.width <= Theme.narrowWidth
+            HStack(spacing: 0) {
+                sidebar
+                    .frame(width: isNarrow ? 210 : 236)
+                    .background(Theme.side)
+                Line(width: 1)
+                content(isNarrow: isNarrow)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
-        .background(Cover().ignoresSafeArea())
+        .background(Theme.page)
+        // Die Fensterknöpfe stehen auf der Seitenleiste, eine eigene Titelleiste gibt es nicht.
+        .ignoresSafeArea()
         .sheet(item: $model.draft) { EntryEditor(model: model, draft: $0) }
     }
 
+    private var hasEntries: Bool { model.failure == nil && !model.days.isEmpty }
+
     private var sidebar: some View {
-        VStack(spacing: Theme.square) {
-            CoverLabel()
-            if model.failure == nil && !model.days.isEmpty {
-                SearchField(text: $model.searchText, isFocused: $isSearchFocused)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 11) {
+                Mark.logo(width: 24)
+                Text("Tagebuch")
+                    .font(Theme.bold(19))
+                    .tracking(-0.4)
+                    .foregroundStyle(Theme.title)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Theme.square)
+            if hasEntries {
                 Button(action: model.newEntry) {
                     Text("Neuer Eintrag").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(InkButtonStyle(color: Theme.coverInk, background: Theme.cover))
+                .buttonStyle(PlainButton(isPrimary: true))
                 .help("Neuer Eintrag (⌘N)")
+                .padding(.horizontal, Theme.square)
+                .padding(.vertical, Theme.square)
                 DayList(model: model)
             }
             Spacer(minLength: 0)
         }
-        .padding(.top, Theme.square)
-        .padding(.horizontal, Theme.square / 2)
+        .padding(.top, 54)
     }
 
-    @ViewBuilder private var page: some View {
+    @ViewBuilder private func content(isNarrow: Bool) -> some View {
         if let failure = model.failure {
             NoticePage(
                 title: "Das Tagebuch lässt sich nicht öffnen", text: failure,
@@ -49,29 +65,37 @@ struct DiaryView: View {
                     Noch steht nichts drin. Sobald eine Sitzung mit einem verbundenen Agenten \
                     endet, erscheint hier ein Eintrag. Den ersten kannst du auch selbst schreiben.
                     """,
-                action: "Ersten Eintrag schreiben", perform: model.newEntry)
-        } else if model.isSearching {
-            SearchPage(model: model)
-        } else if let day = model.currentDay {
-            DayPage(day: day, edit: model.edit)
-                .id(day.id)
+                action: "Ersten Eintrag schreiben", showsMark: true, perform: model.newEntry)
         } else {
-            Paper()
+            let results = model.isSearching ? model.results : []
+            let shown = model.isSearching ? results.flatMap(\.entries) : model.currentDay?.entries
+            let openItems = OpenItem.all(in: shown ?? [])
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    SearchField(text: $model.searchText, isFocused: $isSearchFocused)
+                        .padding(.top, 30)
+                        .padding(.bottom, Theme.square / 2)
+                        .padding(.horizontal, Theme.edge)
+                    page(results: results, openItems: isNarrow ? openItems : [])
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if !isNarrow && !openItems.isEmpty {
+                    Line(width: 1)
+                    OpenPanel(items: openItems).frame(width: 270)
+                }
+            }
         }
     }
-}
 
-/// Etikett auf dem Deckel.
-private struct CoverLabel: View {
-    var body: some View {
-        Text("Tagebuch")
-            .font(Theme.handwriting(20))
-            .foregroundStyle(Theme.pen)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity)
-            .background(Theme.paper)
-            .overlay { Rectangle().strokeBorder(Theme.red, lineWidth: 1.5).padding(4) }
-            .accessibilityAddTraits(.isHeader)
+    @ViewBuilder private func page(results: [DiaryDay], openItems: [OpenItem]) -> some View {
+        if model.isSearching {
+            SearchPage(model: model, results: results, openItems: openItems)
+        } else if let day = model.currentDay {
+            DayPage(day: day, openItems: openItems, edit: model.edit)
+                .id(day.id)
+        } else {
+            Theme.page
+        }
     }
 }
 
@@ -82,18 +106,15 @@ private struct SearchField: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(Theme.coverSoft)
-                .accessibilityHidden(true)
             TextField("", text: $text)
                 .textFieldStyle(.plain)
-                .foregroundStyle(Theme.coverInk)
-                .tint(Theme.coverInk)
+                .foregroundStyle(Theme.ink)
+                .tint(Theme.accent)
                 .accessibilityLabel("Einträge durchsuchen")
                 .background(alignment: .leading) {
                     // Den eigenen Platzhalter dimmt macOS unter den nötigen Kontrast.
                     if text.isEmpty {
-                        Text("Suchen").foregroundStyle(Theme.coverSoft).accessibilityHidden(true)
+                        Text("Suchen").foregroundStyle(Theme.soft).accessibilityHidden(true)
                     }
                 }
                 .focused($isFocused)
@@ -105,20 +126,20 @@ private struct SearchField: View {
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
-                .foregroundStyle(Theme.coverSoft)
+                .foregroundStyle(Theme.soft)
                 .focused($isClearFocused)
-                .modifier(FocusFrame(isFocused: isClearFocused, color: Theme.coverInk))
+                .modifier(FocusFrame(isFocused: isClearFocused))
             }
         }
-        .font(Theme.text(14))
-        .padding(8)
-        .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.coverSoft, lineWidth: 1) }
-        .modifier(FocusFrame(isFocused: isFocused, color: Theme.coverInk))
+        .font(Theme.text())
+        .padding(.bottom, 8)
+        .overlay(alignment: .bottom) { Theme.field.frame(height: 1.5) }
+        .modifier(FocusFrame(isFocused: isFocused))
         .help("Suchen (⌘F)")
     }
 }
 
-/// Register mit allen Tagen, nach Monaten.
+/// Alle Tage, nach Monaten.
 private struct DayList: View {
     @Bindable var model: DiaryModel
     @FocusState private var isFocused: Bool
@@ -143,12 +164,13 @@ private struct DayList: View {
         List(selection: selection) {
             ForEach(months, id: \.title) { month in
                 Text(month.title)
-                    .font(Theme.bold(12))
-                    .foregroundStyle(Theme.coverSoft)
+                    .font(Theme.text(14))
+                    .foregroundStyle(Theme.soft)
                     .padding(.top, 8)
+                    .padding(.horizontal, 2)
                     .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
                     .listRowSeparator(.hidden)
-                    .listRowBackground(Theme.cover)
+                    .listRowBackground(Theme.side)
                     .selectionDisabled()
                     .accessibilityAddTraits(.isHeader)
                 ForEach(month.days) { day in
@@ -160,8 +182,8 @@ private struct DayList: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .focused($isFocused)
-        .modifier(FocusFrame(isFocused: isFocused, color: Theme.coverInk))
-        .padding(.bottom, Theme.square / 2)
+        .modifier(FocusFrame(isFocused: isFocused))
+        .padding([.horizontal, .bottom], Theme.square / 2)
         .accessibilityLabel("Tage")
     }
 }
@@ -172,21 +194,24 @@ private struct DayRow: View {
 
     var body: some View {
         HStack {
-            Text(day.date.shortTitle).font(isSelected ? Theme.bold(14) : Theme.text(14))
+            Text(day.date.shortTitle)
+                .font(isSelected ? Theme.bold() : Theme.text())
+                .foregroundStyle(isSelected ? Theme.title : Theme.ink)
             Spacer()
-            if day.openCount > 0 {
-                Text("\(day.openCount) offen").font(Theme.text(12))
-            }
+            Text("\(day.entries.count)").foregroundStyle(Theme.soft)
         }
-        .foregroundStyle(isSelected ? Theme.ink : Theme.coverInk)
-        .padding(.vertical, 5)
-        .padding(.horizontal, 8)
+        .font(Theme.text())
+        // Die Liste rückt ihre Zeilen selbst um 8 Punkte ein.
+        .padding(.horizontal, 2)
+        .frame(minHeight: 40)
         .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
         .listRowSeparator(.hidden)
         .listRowBackground(
-            HStack(spacing: 0) {
-                Rectangle().fill(isSelected ? Theme.red : Theme.cover).frame(width: 4)
-                Rectangle().fill(isSelected ? Theme.paper : Theme.cover)
+            ZStack {
+                Theme.side
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(isSelected ? Theme.selected : Theme.side)
+                    .padding(.vertical, 1)
             }
         )
         .accessibilityElement(children: .combine)
@@ -199,32 +224,36 @@ private struct NoticePage: View {
     let title: String
     let text: String
     let action: String
+    var showsMark = false
     let perform: () -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.square) {
-                Text(title)
-                    .font(Theme.handwriting(26))
-                    .foregroundStyle(Theme.pen)
-                    .accessibilityAddTraits(.isHeader)
-                DoubleRule()
-                Text(text)
-                    .font(Theme.text(16))
-                    .lineSpacing(5)
-                    .foregroundStyle(Theme.ink)
-                    .textSelection(.enabled)
-                Button(action, action: perform)
-                    .buttonStyle(InkButtonStyle(isPrimary: true))
-                    .keyboardShortcut(.defaultAction)
+        GeometryReader { page in
+            ScrollView {
+                VStack(spacing: 0) {
+                    if showsMark { Mark.logo(width: 34).padding(.bottom, 18) }
+                    Text(title)
+                        .font(Theme.bold(22))
+                        .tracking(-0.4)
+                        .foregroundStyle(Theme.title)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(text)
+                        .font(Theme.text())
+                        .lineSpacing(5)
+                        .foregroundStyle(Theme.soft)
+                        .textSelection(.enabled)
+                        .padding(.top, 6)
+                        .padding(.bottom, Theme.square)
+                    Button(action, action: perform)
+                        .buttonStyle(PlainButton(isPrimary: true))
+                        .keyboardShortcut(.defaultAction)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+                .padding(Theme.edge)
+                .frame(maxWidth: .infinity, minHeight: page.size.height)
             }
-            .frame(maxWidth: 520, alignment: .leading)
-            .padding(.leading, Theme.marginWidth + Theme.square)
-            .padding(.trailing, Theme.square)
-            .padding(.vertical, Theme.square * 3)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Paper())
     }
 }
 
