@@ -1,6 +1,16 @@
 import Foundation
 import QuickWinsCore
 
+extension DiaryModel {
+    /// Wechselt die Beispieldaten. Gelesen und gesichert wird danach am selben Ort.
+    func show(_ sample: DiaryModel) {
+        searchText = ""
+        load = sample.load
+        store = sample.store
+        reload()
+    }
+}
+
 /// Beispieldaten, bis die App an den Speicher angebunden ist.
 @MainActor
 enum SampleData {

@@ -29,17 +29,16 @@ struct QuickWinsApp: App {
             }
             CommandGroup(replacing: .help) {}
             CommandMenu("Beispieldaten") {
-                Button("Gefülltes Tagebuch") { show { SampleData.entries() } }
-                Button("Leeres Tagebuch") { show { [] } }
-                Button("Tagebuch mit Fehler") { show { throw SampleData.UnreadableFile() } }
+                Button("Gefülltes Tagebuch") {
+                    model.show(SampleData.model(SampleData.entries()))
+                }
+                Button("Leeres Tagebuch") { model.show(SampleData.model([])) }
+                Button("Tagebuch mit Fehler") {
+                    model.show(
+                        DiaryModel(load: { throw SampleData.UnreadableFile() }, store: { _ in }))
+                }
             }
         }
-    }
-
-    private func show(_ load: @escaping () throws -> [Entry]) {
-        model.searchText = ""
-        model.load = load
-        model.reload()
     }
 }
 

@@ -187,3 +187,17 @@ private func entry(
     #expect(model.currentDay?.entries.map(\.summary) == ["Regal beschriftet"])
     #expect(model.currentDay?.entries.first?.source == .manual)
 }
+
+@MainActor @Test func gesicherterEintragBleibtNachWechselDerBeispieldaten() throws {
+    let model = SampleData.model(SampleData.entries())
+    for sample in [SampleData.model([]), SampleData.model([entry(date(1, 9))])] {
+        let count = sample.days.count
+        model.show(sample)
+        #expect(model.days.count == count)
+        model.newEntry()
+        let draft = try #require(model.draft)
+        draft.summary = "Regal beschriftet"
+        model.save(draft)
+        #expect(model.currentDay?.entries.map(\.summary) == ["Regal beschriftet"])
+    }
+}
