@@ -46,10 +46,8 @@ final class DiaryModel {
     }
 
     /// Ein unlesbares Tagebuch nimmt auch keinen neuen Eintrag an.
-    var canCreate: Bool { failure == nil }
-
     func newEntry() {
-        guard canCreate, draft == nil else { return }
+        guard failure == nil, draft == nil else { return }
         draft = EntryDraft(Entry(source: .manual, project: "", summary: ""), isNew: true)
     }
 

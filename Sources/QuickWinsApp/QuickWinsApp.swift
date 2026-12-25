@@ -20,8 +20,9 @@ struct QuickWinsApp: App {
         .defaultSize(width: 1040, height: 720)
         .commands {
             CommandGroup(replacing: .newItem) {
+                // Ohne `.disabled`: SwiftUI aktualisiert die Sperre erst beim Öffnen des Menüs, ⌘N
+                // bliebe nach einem behobenen Fehler tot. `newEntry()` prüft selbst.
                 Button("Neuer Eintrag", action: model.newEntry).keyboardShortcut("n")
-                    .disabled(!model.canCreate)
             }
             CommandGroup(after: .textEditing) {
                 Button("Suchen") { isSearchFocused = true }.keyboardShortcut("f")

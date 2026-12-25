@@ -78,6 +78,8 @@ private func entry(
     model.reload()
     #expect(model.failure == nil)
     #expect(model.currentDay?.entries.count == 1)
+    model.newEntry()
+    #expect(model.draft != nil)
 }
 
 @MainActor @Test func sichernMarkiertAlsVonHandGeaendert() throws {
@@ -110,6 +112,7 @@ private func entry(
         load: { [item] }, store: { _ in Issue.record("Es gab nichts zu speichern") })
     model.edit(item)
     var draft = try #require(model.draft)
+    draft.project = " demo"
     draft.summary = " Fertig "
     draft.openItems = "Test\n\n"
     model.save(draft)
@@ -124,6 +127,11 @@ private func entry(
         #expect(draft.asksToDiscard, "Verwirft „\(text)“ ohne Rückfrage")
         model.draft = nil
     }
+    model.edit(item)
+    draft = try #require(model.draft)
+    draft.project = "Lager"
+    model.cancelDraft()
+    #expect(draft.asksToDiscard, "Verwirft ein geändertes Projekt ohne Rückfrage")
 }
 
 @MainActor @Test func fehlerBeimSichernBehaeltDenText() throws {
