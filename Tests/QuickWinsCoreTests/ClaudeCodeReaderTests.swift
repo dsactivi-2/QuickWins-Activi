@@ -131,13 +131,16 @@ private func project(cwd: String) throws -> String {
 }
 
 /// Höchster Speicherbedarf des Testprozesses in Byte.
-private func peakMemory() -> Int {
-    var usage = rusage()
-    getrusage(0, &usage)  // RUSAGE_SELF, die Konstante hat unter Linux einen anderen Typ
+private func peakMemory() throws -> Int {
     #if canImport(Darwin)
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
         return usage.ru_maxrss
     #else
-        return usage.ru_maxrss * 1024
+        // `ru_maxrss` erbt unter Linux den Wert des Elternprozesses und taugt deshalb nicht.
+        let status = try String(contentsOfFile: "/proc/self/status", encoding: .utf8)
+        let line = try #require(status.split(separator: "\n").first { $0.hasPrefix("VmHWM:") })
+        return try #require(Int(line.filter(\.isNumber))) * 1024
     #endif
 }
 
@@ -158,10 +161,10 @@ private func peakMemory() -> Int {
         try handle.write(contentsOf: Data(("\n" + userLine("Ende")).utf8))
         try handle.close()
 
-        let before = peakMemory()
+        let before = try peakMemory()
         let start = ContinuousClock.now
         let result = try ClaudeCodeReader().read(file)
-        let growth = (peakMemory() - before) / 1_000_000
+        let growth = (try peakMemory() - before) / 1_000_000
         print("200 MB gelesen: Spitze +\(growth) MB, \(ContinuousClock.now - start)")
 
         #expect(result.session.messages.count == 1_001)
