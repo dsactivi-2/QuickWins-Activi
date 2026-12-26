@@ -160,7 +160,6 @@ p {
     z-index: 1;
     left: 10px;
     top: -100px;
-    padding: 8px 12px;
     background: var(--page);
 }
 

@@ -23,7 +23,7 @@ App und Dashboard sehen aus wie aus einem Guss: Weiß, Grau und ein Dunkelblau, 
 | `accent` | Zeichen, Knöpfe, Fokus | `#082959` | `#C3D3EA` |
 | `onAccent` | Schrift auf dem Akzent | `#FFFFFF` | `#141414` |
 
-- `scripts/test_design.py` prüft, dass App und Dashboard genau diese Farben nutzen, dazu Zeichen, Fokusrahmen, Dunkelmodus, deutsche Texte und die Kontraste nach WCAG AA (Text mindestens 4,5:1, Rahmen der Eingabefelder 3:1).
+- `scripts/test_design.py` prüft, dass App und Dashboard genau diese Farben nutzen, dazu Zeichen, Schriftdateien, Fokusrahmen, Dunkelmodus, deutsche Texte und die Kontraste nach WCAG AA (Text mindestens 4,5:1, Rahmen der Eingabefelder 3:1).
 - Hell und dunkel folgen dem System.
 - Das Dashboard kommt ohne Skripte, ohne Stil im HTML und ohne fremde Server aus. Damit passt es zu einer strengen Content Security Policy.
 - Das Ziel `QuickWinsServer` gibt es noch nicht. SwiftPM übergeht den Ordner bis dahin.
@@ -35,8 +35,8 @@ Das „A“ aus zwei Balken steht einfarbig im Akzent neben „Tagebuch“ und i
 ## Ansichten
 
 - **App:** Tag, Suche, Eintrag bearbeiten, leeres Tagebuch, Fehler. Die Ansichten kennen nur `DiaryModel`. Woher Einträge kommen, bestimmen dessen `load` und `store`. Das Menü „Beispieldaten“ und `SampleData.swift` entfallen mit der Anbindung an den Speicher.
-- **Aufbau der App:** links Zeichen, „Neuer Eintrag“ und Tage mit der Zahl ihrer Einträge, in der Mitte Suche und Einträge, rechts „Noch offen“. Bis 900 Punkte Fensterbreite steht „Noch offen“ unter den Einträgen. Ohne offene Punkte entfällt der Bereich.
-- **„Noch offen“** zeigt die offenen Punkte der gezeigten Einträge mit ihrem Projekt, bei der Suche die der Treffer. Die Kästchen sind nur Anzeige und für VoiceOver und Tastatur nicht da.
+- **Aufbau der App:** links Zeichen, „Neuer Eintrag“ und Tage mit der Zahl ihrer Einträge, in der Mitte Suche und Einträge, rechts „Noch offen“. Unter dem Titel des Tages stehen Jahr und Anzahlen. Bis 900 Punkte Fensterbreite steht „Noch offen“ unter den Einträgen. Ohne offene Punkte entfällt der Bereich.
+- **„Noch offen“** zeigt die offenen Punkte der gezeigten Einträge mit ihrem Projekt, bei der Suche die der Treffer. Beim Wechsel des Tages beginnt die Liste wieder oben. Die Kästchen sind nur Anzeige und für VoiceOver und Tastatur nicht da.
 - **Fenster:** ohne eigene Titelleiste, die Fensterknöpfe stehen auf der Seitenleiste.
 - **Dashboard:** Kopfleiste mit Zeichen und Navigation, darunter der Inhalt. Übersicht, Geräte und Abgleich stehen ab 960 Pixeln Breite in zwei Spalten, erst links von oben nach unten, dann rechts. `index.html`, `eintraege.html`, `geraete.html`, `abgleich.html`, dazu die Zustände `leer.html`, `keine-treffer.html` und `fehler.html`.
 

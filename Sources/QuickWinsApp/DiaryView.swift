@@ -81,7 +81,10 @@ struct DiaryView: View {
                 }
                 if !isNarrow && !openItems.isEmpty {
                     Line(width: 1)
-                    OpenPanel(items: openItems).frame(width: 270)
+                    OpenPanel(items: openItems)
+                        .frame(width: 270)
+                        // Wie die Seite daneben beginnt die Liste bei jedem Tag wieder oben.
+                        .id(model.isSearching ? nil : model.selectedDay)
                 }
             }
         }

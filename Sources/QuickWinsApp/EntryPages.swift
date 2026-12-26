@@ -20,8 +20,9 @@ struct DayPage: View {
     var openItems: [OpenItem] = []
     let edit: (Entry) -> Void
 
-    private var subtitle: String {
-        let entries = counted(day.entries.count, "Eintrag", "Einträge")
+    var subtitle: String {
+        let year = Calendar.current.component(.year, from: day.date)
+        let entries = "\(year) · " + counted(day.entries.count, "Eintrag", "Einträge")
         guard day.openCount > 0 else { return entries }
         return "\(entries), \(counted(day.openCount, "Punkt", "Punkte")) offen"
     }
@@ -135,6 +136,7 @@ struct OpenPanel: View {
                     .padding(.horizontal, 18)
                     .background(ScrollProbe(scroller: scroller))
             }
+            .accessibilityLabel("Noch offen")
             .focusable()
             .focused($isFocused)
             .onKeyPress(keys: Set(PageScroller.steps.keys)) { scroller.scroll($0.key) }
@@ -181,8 +183,6 @@ private struct OpenList: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Noch offen")
     }
 }
 
@@ -206,8 +206,10 @@ final class PageScroller: ObservableObject {
             let step = Self.steps[key]
         else { return .ignored }
         let clip = scrollView.contentView
-        let end = max(0, page.frame.height - clip.bounds.height)
-        let y = min(max(0, clip.bounds.minY + step(clip.bounds.height)), end)
+        let start = -clip.contentInsets.top
+        let end = max(
+            start, page.frame.height + clip.contentInsets.bottom - clip.bounds.height)
+        let y = min(max(start, clip.bounds.minY + step(clip.bounds.height)), end)
         clip.scroll(to: CGPoint(x: clip.bounds.minX, y: y))
         scrollView.reflectScrolledClipView(clip)
         return .handled

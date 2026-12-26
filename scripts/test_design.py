@@ -18,6 +18,11 @@ ENGLISH = re.compile(
     r"|agents|source|project|date|today|yesterday|sync|error|failed|retry|loading|skip|content)\b"
 )
 
+SWIFT_COLORS = (
+    r"\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|white|black|gray"
+    r"|primary|secondary|tertiary|quaternary|accentColor)\b"
+)
+
 # Verbindliche Farben aus Issue #40, hell und dunkel. Mehr gibt es nicht.
 COLORS = {
     "page": ("#FFFFFF", "#1C1C1C"),
@@ -123,9 +128,15 @@ class DesignTests(unittest.TestCase):
     def test_keine_weiteren_farben_und_keine_verlaeufe(self):
         rules = re.sub(r"--[\w-]+: light-dark\([^)]*\);", "", CSS)
         self.assertNotRegex(rules, r"#[0-9A-Fa-f]{3,8}\b|gradient|(?:rgb|hsl|oklch)a?\(|shadow")
+        # Farben kommen nur über die Variablen. Jedes andere Wort wäre eine benannte Farbe.
+        words = r"(?:^|[\s;{])[\w-]*(?:color|background|border|outline|fill|stroke)[\w-]*: ([^;}]+)"
+        for value in re.findall(words, re.sub(r"(?s)/\*.*?\*/", "", rules)):
+            names = re.findall(r"(?i)(?<![\w-])[a-z]+", re.sub(r"var\([^)]*\)", "", value))
+            self.assertLessEqual(set(names), {"solid", "transparent", "none", "light", "dark"}, value)
         for path in (ROOT / "Sources/QuickWinsApp").glob("*.swift"):
             code = re.sub(r"static let \w+ = Color\(light:.*", "", path.read_text(encoding="utf-8"))
             self.assertNotRegex(code, r"Color\(light: 0x|Gradient|\.shadow|Color\.(?!clear)[a-z]", path.name)
+            self.assertNotRegex(code, SWIFT_COLORS, path.name)
 
     def test_zeichen_ist_ueberall_dasselbe(self):
         def numbers(text):
@@ -168,16 +179,17 @@ class DesignTests(unittest.TestCase):
         self.assertEqual(info["CFBundleDevelopmentRegion"], "de")
         self.assertEqual(info["CFBundleLocalizations"], ["de"])
 
-    def test_links_in_der_kopfleiste_sind_lesbar(self):
+    def test_links_und_nebentext_sind_lesbar(self):
         nav = ["a", ".bar a"]
-        links = {
-            "Sprunglink": [*nav, ".skip", ".bar .skip"],
-            "Navigation": nav,
-            "aktuelle Seite": [*nav, ".bar a[aria-current]"],
+        texts = {
+            "Sprunglink": ([*nav, ".skip", ".bar .skip"], "side"),
+            "Navigation": (nav, "side"),
+            "aktuelle Seite": ([*nav, ".bar a[aria-current]"], "side"),
+            "Nebentext": ([".soft"], "page"),
         }
-        for name, selectors in links.items():
+        for name, (selectors, behind) in texts.items():
             front = cascade(selectors, "color")
-            back = cascade(selectors, "background") or "side"
+            back = cascade(selectors, "background") or behind
             for index, mode in enumerate(("hell", "dunkel")):
                 with self.subTest(f"{name}: {front} auf {back}, {mode}"):
                     value = contrast(css_colors()[front][index], css_colors()[back][index])

@@ -244,3 +244,13 @@ private func entry(
     #expect(stored?.createdAt == date(24, 23, 58))
     #expect(stored?.updatedAt == date(25, 0, 5))
 }
+
+@MainActor @Test func tagesseiteNenntDasJahr() {
+    func subtitle(_ openItems: String) -> String {
+        DayPage(
+            day: DiaryDay(date: date(24, 0), entries: [entry(openItems: openItems)]), edit: { _ in }
+        ).subtitle
+    }
+    #expect(subtitle("") == "2026 · 1 Eintrag")
+    #expect(subtitle("a\nb") == "2026 · 1 Eintrag, 2 Punkte offen")
+}

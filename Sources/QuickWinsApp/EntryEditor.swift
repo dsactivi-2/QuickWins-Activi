@@ -99,6 +99,7 @@ struct EntryEditor: View {
     private func editor(_ text: Binding<String>, _ label: String, height: CGFloat) -> some View {
         TextEditor(text: text)
             .scrollContentBackground(.hidden)
+            .tint(Theme.accent)
             .lineSpacing(4)
             .frame(height: height)
             .accessibilityLabel(label)

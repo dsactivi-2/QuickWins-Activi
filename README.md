@@ -6,8 +6,6 @@ Arbeitstagebuch, das sich aus Sitzungen mit Claude Code, Codex, Hermes und Pi se
 
 `swift run QuickWinsApp` öffnet das Beispiel-Tagebuch auf dem Mac. Die Dashboard-Vorlage liegt unter `Sources/QuickWinsServer/Dashboard/`, `index.html` lässt sich direkt im Browser öffnen.
 
-Das Activi-Zeichen, das „A“ aus zwei Balken, ist das Logo von Activi und fällt nicht unter die Lizenz dieses Projekts.
-
 ## Main-Schutz einschalten
 
 Auf dem Mac, im Projektordner. Gebraucht werden `git`, [`gh`](https://cli.github.com) und Claude Code.
@@ -42,3 +40,5 @@ Fertige Issues kommen als Pull Request. Du prüfst und mergst, danach folgt der 
 ## Lizenz
 
 Der Code steht unter der [MIT-Lizenz](LICENSE). Die mitgelieferten Schriften stehen unter der SIL Open Font License 1.1, die Lizenztexte liegen in [App](Sources/QuickWinsApp/Fonts) und [Dashboard](Sources/QuickWinsServer/Dashboard/schriften) neben den Schriftdateien.
+
+Das Activi-Zeichen, das „A“ aus zwei Balken, ist das Logo von Activi und fällt nicht unter die Lizenz dieses Projekts.
