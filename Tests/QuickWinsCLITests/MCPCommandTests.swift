@@ -15,7 +15,7 @@ private final class RunningServer {
 
     init(source: String? = "codex", initialize: Bool = true) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: log.path, contents: nil)
+        try Data().write(to: log)
         process.executableURL = Self.products.appending(path: "quickwins")
         process.arguments = ["mcp"] + (source.map { ["--source", $0] } ?? [])
         process.environment = ["QUICKWINS_DB": diary.path, "TZ": "Europe/Berlin"]
