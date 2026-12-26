@@ -130,7 +130,7 @@ private struct DiaryHost: View {
     #expect(clip.bounds.minY == -6, "kurze Seite bleibt oben")
 }
 
-@MainActor @Test func schreibmarkeHatDenAkzent() {
+@MainActor @Test func schreibmarkeHatDenAkzent() throws {
     func editors(in view: NSView) -> [NSTextView] {
         ((view as? NSTextView).map { [$0] } ?? []) + view.subviews.flatMap { editors(in: $0) }
     }
@@ -138,8 +138,15 @@ private struct DiaryHost: View {
     let editor = EntryEditor(model: SampleData.model([]), draft: draft)
     let found = editors(in: hidden(editor, width: 560, height: 480).contentView!)
     #expect(found.count == 2)
-    let accent = NSColor(Theme.accent).usingColorSpace(.sRGB)
-    for view in found { #expect(view.insertionPointColor.usingColorSpace(.sRGB) == accent) }
+    // Je nach macOS weichen Farbraum und letzte Nachkommastelle ab, deshalb mit Toleranz.
+    let accent = try #require(NSColor(Theme.accent).usingColorSpace(.sRGB))
+    for view in found {
+        let color = try #require(view.insertionPointColor.usingColorSpace(.sRGB))
+        #expect(abs(color.redComponent - accent.redComponent) < 0.002)
+        #expect(abs(color.greenComponent - accent.greenComponent) < 0.002)
+        #expect(abs(color.blueComponent - accent.blueComponent) < 0.002)
+        #expect(abs(color.alphaComponent - accent.alphaComponent) < 0.002)
+    }
 }
 
 private final class FlippedView: NSView {
