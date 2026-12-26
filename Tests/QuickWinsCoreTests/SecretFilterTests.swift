@@ -28,8 +28,8 @@ private func cpuTime(_ work: () -> Void) -> Duration {
     return now() - start
 }
 
-/// Filtert `text` mit 62,5 KB und 1 MB und prüft, dass die Rechenzeit mit der Länge wächst, nicht mit ihrem Quadrat.
-/// Liefert das Ergebnis für 1 MB.
+/// Prüft, dass die Rechenzeit mit der Länge wächst, nicht mit ihrem Quadrat. `text` bekommt 62.500 und 1.000.000 als
+/// Längenvorgabe. Entscheidend ist das 16-Fache, der Text selbst darf kürzer sein. Liefert das Ergebnis des langen.
 private func redactInLinearTime(_ name: String, _ text: (_ bytes: Int) -> String) -> String {
     var result = ""
     func time(_ bytes: Int) -> Double {
