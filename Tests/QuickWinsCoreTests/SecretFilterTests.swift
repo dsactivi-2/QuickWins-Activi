@@ -16,6 +16,41 @@ private func pem(_ marker: String, _ kind: String) -> String {
     "-----" + marker + " " + kind + "-----"
 }
 
+/// Rechenzeit des eigenen Threads. Anders als die Wanduhr zählt sie nicht mit, wenn andere Tests den Prozessor belegen.
+private func cpuTime(_ work: () -> Void) -> Duration {
+    func now() -> Duration {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return .seconds(time.tv_sec) + .nanoseconds(time.tv_nsec)
+    }
+    let start = now()
+    work()
+    return now() - start
+}
+
+/// Prüft, dass die Rechenzeit mit der Länge wächst, nicht mit ihrem Quadrat. `text` bekommt 62.500 und 1.000.000 als
+/// Längenvorgabe. Entscheidend ist das 16-Fache, der Text selbst darf kürzer sein. Liefert das Ergebnis des langen.
+private func redactInLinearTime(_ name: String, _ text: (_ bytes: Int) -> String) -> String {
+    var result = ""
+    func time(_ bytes: Int) -> Double {
+        let input = text(bytes)
+        return cpuTime { result = redact(input) } / .seconds(1)
+    }
+    let small = (0..<5).map { _ in time(62_500) }.sorted()[2]
+    var times = [time(1_000_000)]
+    // Störungen verlängern eine Messung nur, deshalb zählt die kürzeste. Wächst die Zeit wirklich quadratisch,
+    // ist jede zu lang.
+    while times.min()! / small >= 32, times.min()! < 5, times.count < 3 {
+        times.append(time(1_000_000))
+    }
+    let large = times.min()!
+    print("ZEIT", large, "VERHÄLTNIS", large / small, "MESSUNGEN", times.count, name)
+    // Linear ergibt etwa 16, quadratisch bis 256. Der Abstand zu 32 fängt Schwankungen der CI ab.
+    #expect(large / small < 32, "\(name): \(small) s und \(times) s")
+    #expect(large < 5, "\(name)")
+    return result
+}
+
 private let privateKey = "PRIVATE" + " KEY"
 
 /// Je Zeile ein Schlüssel in Teilen.
@@ -474,11 +509,11 @@ func schalterOhneWertBleiben(_ text: String) {
 /// Der Treffer am Ende darf nicht je Wiederholung nur ein weiteres Glied der Kette freilegen.
 @Test(arguments: ["://", ":\\/\\/"])
 func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
-    let text = String(repeating: part, count: 1_000_000 / part.utf8.count)
-    var result = ""
-    let time = ContinuousClock().measure { result = redact(text + "u:" + fake(9) + "@h") }
-    #expect(time < .seconds(2))
-    #expect(result == text + removed + "@h")
+    func text(_ bytes: Int) -> String {
+        String(repeating: part, count: bytes / part.utf8.count)
+    }
+    let result = redactInLinearTime(part) { text($0) + "u:" + fake(9) + "@h" }
+    #expect(result == text(1_000_000) + removed + "@h")
 }
 
 /// Konstruierte Ketten, in denen jeder Treffer den nächsten freilegt, kosten höchstens die ganze Zeile.
@@ -489,9 +524,7 @@ func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
     }
     let text = "Vorher\nAnfang " + chain(200) + " Ende\nNachher"
     #expect(redact(text) == "Vorher\n\(removed)\nNachher")
-    var once = ""
-    let time = ContinuousClock().measure { once = redact(chain(10_000)) }
-    #expect(time < .seconds(2))
+    let once = redactInLinearTime("Kette") { chain($0 / 100) }
     #expect(redact(once) == once)
 }
 
@@ -505,12 +538,12 @@ func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
             let text =
                 String(repeating: name, count: 20_000 / name.utf8.count)
                 + String(repeating: tail, count: 20_000)
-            let time = ContinuousClock().measure { _ = redact(text) }
+            let time = cpuTime { _ = redact(text) }
             #expect(time < .seconds(1), "\(name) \(tail)")
         }
     }
     // Erst bei dieser Länge fällt auf, wenn jedes `bearer` den Rest neu liest.
-    let time = ContinuousClock().measure {
+    let time = cpuTime {
         _ = redact(String(repeating: "bearer=", count: 20_000))
     }
     #expect(time < .seconds(1), "bearer")
@@ -733,19 +766,18 @@ func langeFolgenLassenNichtsStehen(_ count: Int) {
         "https://host:8080/a,", "null | ", "--", "--password ", "--password \"", "--token null | ",
         "a_KEY=",
     ])
-func einMegabyteUnterZweiSekunden(_ part: String) {
+func einMegabyteBrauchtNurLineareZeit(_ part: String) {
     // Der Text muss auch dann ganz gefiltert werden, wenn der ungünstige Teil davor steht.
     let openings =
         part.utf8.count < 3
         ? ["", "password=\"", "db://u:", pem("BEGIN", privateKey)]
         : [part == "null | " ? "token: " : ""]
     for prefix in openings {
-        let text = prefix + String(repeating: part, count: 1_000_000 / part.utf8.count)
         let secret = "ghp" + "_" + fake(36)
-        var result = ""
-        let time = ContinuousClock().measure { result = redact(text + "\n" + secret) }
-        #expect(time < .seconds(2), "\(prefix) \(part): \(time)")
-        #expect(!result.contains(secret), "\(prefix) \(part)")
-        print("ZEIT", time, prefix.debugDescription, part.debugDescription)
+        let name = prefix.debugDescription + " " + part.debugDescription
+        let result = redactInLinearTime(name) {
+            prefix + String(repeating: part, count: $0 / part.utf8.count) + "\n" + secret
+        }
+        #expect(!result.contains(secret), "\(name)")
     }
 }
