@@ -36,16 +36,24 @@ struct MCPCommand: AsyncParsableCommand {
             capabilities: .init(tools: .init(listChanged: false))
         )
         await server.withMethodHandler(ListTools.self) { _ in .init(tools: tools) }
-        await server.withMethodHandler(CallTool.self) { [source] in
-            callTool($0.name, $0.arguments ?? [:], source: source)
+        await server.withMethodHandler(AnyToolCall.self) { [source] in
+            callTool($0, source: source)
         }
-        try await server.start(transport: DrainingTransport())
+        try await server.start(transport: OrderedTransport())
         await server.waitUntilCompleted()
     }
 }
 
 private let agentSources = Source.allCases.filter { $0 != .manual }.map(\.rawValue)
     .joined(separator: ", ")
+
+/// `tools/call` mit ungeprüften Angaben. Mit `CallTool` meldet das SDK falsche Angaben selbst, auf
+/// Englisch und ohne Grund.
+private enum AnyToolCall: MCP.Method {
+    typealias Parameters = Value
+    typealias Result = CallTool.Result
+    static let name = CallTool.name
+}
 
 // MARK: - Tools
 
@@ -140,16 +148,23 @@ private func schema(_ properties: [String: Value], required: [Value] = []) -> Va
 
 /// Jeder Fehler wird zur Antwort, damit das Modell ihn sieht und der Server weiterläuft.
 private func callTool(
-    _ name: String, _ values: [String: Value], source: Source?
+    _ parameters: Value, source: Source?
 ) -> CallTool.Result {
+    // Geht nur als bekannter Name ins Log, der Wert kommt vom Modell.
+    var name = "tools/call"
     func result(_ text: String, isError: Bool) -> CallTool.Result {
         .init(content: [.text(text: text, annotations: nil, _meta: nil)], isError: isError)
     }
     do {
-        guard let tool = tools.first(where: { $0.name == name }) else {
+        guard
+            let tool = tools.first(where: {
+                $0.name == parameters.objectValue?["name"]?.stringValue
+            })
+        else {
             throw InputError("Dieses Tool gibt es nicht. Vorhanden: \(tools.map(\.name)).")
         }
-        let input = try Input(values, for: tool)
+        name = tool.name
+        let input = try Input(parameters.objectValue?["arguments"] ?? .null, for: tool)
         let output =
             name == "diary_add"
             ? try json(add(input, source: source))
@@ -158,12 +173,21 @@ private func callTool(
     } catch let error as InputError {
         return result(error.message, isError: true)
     } catch let error as StoreError {
-        return result(error.localizedDescription, isError: true)
+        // Der volle Text nennt den Pfad. Der soll nicht an den Anbieter des Modells gehen.
+        log("\(name): \(error.localizedDescription)")
+        let reason =
+            switch error {
+            case .newerSchema, .notFound: error.localizedDescription
+            case .missingLinkTarget:
+                "Das Tagebuch ist ein Symlink, dessen Ziel fehlt. Bitte dem Nutzer melden."
+            case .foreignDatabase:
+                "Am Ort des Tagebuchs liegt eine andere SQLite-Datei. Bitte dem Nutzer melden."
+            }
+        return result(reason, isError: true)
     } catch {
         // Nur Art und Nummer: Der volle Text könnte Inhalte des Eintrags enthalten.
         let details = error as NSError
-        FileHandle.standardError.write(
-            Data("quickwins mcp: \(name): \(details.domain) \(details.code)\n".utf8))
+        log("\(name): \(details.domain) \(details.code)")
         return result(
             "Das Tagebuch ließ sich nicht öffnen, lesen oder schreiben. "
                 + "Bitte später noch einmal versuchen. Bleibt der Fehler, dem Nutzer melden.",
@@ -214,7 +238,10 @@ private struct InputError: Error {
 private struct Input {
     private let values: [String: Value]
 
-    init(_ values: [String: Value], for tool: Tool) throws {
+    init(_ arguments: Value, for tool: Tool) throws {
+        guard let values = arguments.isNull ? [:] : arguments.objectValue else {
+            throw InputError("arguments muss ein Objekt sein, etwa {\"project\": \"demo\"}.")
+        }
         let allowed = tool.inputSchema.objectValue?["properties"]?.objectValue ?? [:]
         guard values.keys.allSatisfy({ allowed[$0] != nil }) else {
             throw InputError(
@@ -283,12 +310,14 @@ private struct Input {
         let from = try day("from")
         let to = try day("to")
         guard from != nil || to != nil else { return nil }
-        let start = from ?? .distantPast
-        let end = to.flatMap {
-            Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: $0)
-        }
-        guard start < end ?? .distantFuture else { throw InputError("from liegt nach to.") }
-        return start..<(end ?? .distantFuture)
+        // Nicht `distantFuture`, das liegt schon im Jahr 4001.
+        let start = from ?? Date(timeIntervalSinceReferenceDate: -.greatestFiniteMagnitude)
+        // Nicht „plus ein Tag“: Bei der Zeitumstellung fehlt in manchen Ländern die Mitternacht.
+        let end =
+            to.flatMap { Calendar(identifier: .gregorian).dateInterval(of: .day, for: $0)?.end }
+            ?? Date(timeIntervalSinceReferenceDate: .greatestFiniteMagnitude)
+        guard start < end else { throw InputError("from liegt nach to.") }
+        return start..<end
     }
 
     private func day(_ name: String) throws -> Date? {
@@ -342,16 +371,22 @@ private func json(_ value: some Encodable) throws -> String {
     return String(decoding: try encoder.encode(value), as: UTF8.self)
 }
 
+private func log(_ text: String) {
+    FileHandle.standardError.write(Data("quickwins mcp: \(text)\n".utf8))
+}
+
 // MARK: - Übertragung
 
-/// Meldet das Ende der Eingabe erst, wenn alle Anfragen beantwortet sind.
+/// Ergänzt die Übertragung des SDK um zwei Zusagen: Jede Nachricht steht ganz auf stdout, bevor die
+/// nächste beginnt, und am Ende der Eingabe werden offene Anfragen noch beantwortet.
 ///
-/// Das SDK endet sofort und bricht laufende Anfragen ab. Ein gerade verlangter Eintrag ginge
-/// verloren.
-private actor DrainingTransport: Transport {
+/// Das SDK schreibt große Nachrichten in Teilen, zwischen die sich andere schieben, und endet sofort.
+private actor OrderedTransport: Transport {
     private let base = StdioTransport()
     nonisolated let logger = StdioTransport().logger
+    private var lastSend: Task<Void, any Swift.Error>?
     private var unanswered = 0
+    private var lastAnswer = ContinuousClock.now
 
     func connect() async throws { try await base.connect() }
 
@@ -359,8 +394,17 @@ private actor DrainingTransport: Transport {
 
     func send(_ data: Data) async throws {
         // Dieser Server schickt nur Antworten, nie eigene Anfragen oder Meldungen.
-        defer { unanswered -= 1 }
-        try await base.send(data)
+        defer {
+            unanswered -= 1
+            lastAnswer = .now
+        }
+        // Ein Fehler der vorigen Nachricht hält die nächste nicht auf.
+        let sending = Task { [lastSend, base] in
+            _ = await lastSend?.result
+            try await base.send(data)
+        }
+        lastSend = sending
+        try await sending.value
     }
 
     func receive() -> AsyncThrowingStream<Data, any Swift.Error> {
@@ -375,25 +419,33 @@ private actor DrainingTransport: Transport {
             } catch {
                 failure = error
             }
-            // Abgebrochene Anfragen bekommen keine Antwort, deshalb ist das Warten begrenzt.
-            let deadline = ContinuousClock.now + .seconds(5)
-            while unanswered > 0, ContinuousClock.now < deadline {
+            // Abgebrochene Anfragen bekommen keine Antwort, und ein Programm kann das Lesen
+            // einstellen. Deshalb endet das Warten 5 Sekunden nach der letzten Antwort.
+            lastAnswer = .now
+            while unanswered > 0, lastAnswer.duration(to: .now) < .seconds(5) {
                 try? await Task.sleep(for: .milliseconds(10))
             }
+            if unanswered > 0 { log("Beendet, ohne Antwort blieben: \(unanswered)") }
             continuation.finish(throwing: failure)
         }
         return stream
     }
 
-    /// Nur Meldungen (`method` ohne `id`) bleiben ohne Antwort, auch Unlesbares bekommt eine.
+    /// Folgt dem SDK: Es antwortet auf Anfragen und auf alles, was es nicht lesen kann.
     private static func expectsAnswer(_ message: Data) -> Bool {
-        struct Header: Decodable {
-            var id: Value?
-            var method: String?
+        guard let value = try? JSONDecoder().decode(Value.self, from: message) else { return true }
+        guard let batch = value.arrayValue else { return !isSilent(value) }
+        return batch.isEmpty
+            || !batch.allSatisfy { $0.objectValue?["id"] == nil && isSilent($0) }
+    }
+
+    /// Meldungen und Antworten des Programms. Eine `id`, die weder Text noch ganze Zahl ist,
+    /// übersieht das SDK und behandelt die Anfrage als Meldung.
+    private static func isSilent(_ value: Value) -> Bool {
+        guard let fields = value.objectValue, fields["jsonrpc"] == "2.0" else { return false }
+        switch fields["id"] {
+        case .string, .data, .int, .null: return fields["result"] != nil || fields["error"] != nil
+        default: return fields["method"]?.stringValue != nil
         }
-        guard let header = try? JSONDecoder().decode(Header.self, from: message) else {
-            return true
-        }
-        return header.id != nil || header.method == nil
     }
 }

@@ -35,6 +35,6 @@ Datum: 26.12.2026. Status: vorgeschlagen, Denis gibt die neue Abhängigkeit mit 
 - Die App bekommt kein neues Paket einkompiliert, nur `quickwins`.
 - Programme mit der neuen Spezifikation 2026-07-28 müssen auf den älteren Verbindungsaufbau zurückfallen. Streicht ein Programm ihn, ist der Wechsel auf 1.x nötig.
 - Neue Funktionen kommen nur noch in 1.x. Sobald #15 macOS 15 oder neuer festlegt, sollte der Wechsel folgen. Betroffen ist nur `MCPCommand.swift`.
-- 0.12.1 beendet sich am Ende der Eingabe, ohne laufende Anfragen abzuwarten. `DrainingTransport` gleicht das aus.
-- 0.12.1 beantwortet unlesbare Nachrichten mit einer zufälligen `id` statt `null`.
+- 0.12.1 beendet sich am Ende der Eingabe, ohne laufende Anfragen abzuwarten, und vermischt gleichzeitig gesendete große Antworten. `OrderedTransport` gleicht beides aus.
+- 0.12.1 liest sehr lange Zeilen langsam und beantwortet unlesbare Nachrichten mit einer zufälligen `id` statt `null`.
 - Ob das SDK unter Linux läuft, prüft unsere eigene CI bei jedem Pull Request.

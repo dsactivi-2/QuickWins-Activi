@@ -13,12 +13,14 @@ private final class RunningServer {
     private var received = Data()
     private var lastID = 0
 
-    init(source: String? = "codex", initialize: Bool = true) throws {
+    init(
+        source: String? = "codex", initialize: Bool = true, timeZone: String = "Europe/Berlin"
+    ) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data().write(to: log)
         process.executableURL = Self.products.appending(path: "quickwins")
         process.arguments = ["mcp"] + (source.map { ["--source", $0] } ?? [])
-        process.environment = ["QUICKWINS_DB": diary.path, "TZ": "Europe/Berlin"]
+        process.environment = ["QUICKWINS_DB": diary.path, "TZ": timeZone]
         process.standardInput = input
         process.standardOutput = output
         process.standardError = try FileHandle(forWritingTo: log)
@@ -64,7 +66,8 @@ private final class RunningServer {
     }
 
     /// Nächste Zeile von stdout. Alles, was kein JSON-RPC ist, lässt den Test scheitern.
-    func readMessage() throws -> [String: Any]? {
+    /// - Parameter slowly: liest höchstens 4 KB auf einmal und macht dazwischen Pausen
+    func readMessage(slowly: Bool = false) throws -> [String: Any]? {
         while true {
             if let end = received.firstIndex(of: UInt8(ascii: "\n")) {
                 let line = Data(received[..<end])
@@ -74,7 +77,11 @@ private final class RunningServer {
                 #expect(message["jsonrpc"] as? String == "2.0")
                 return message
             }
-            let data = output.fileHandleForReading.availableData
+            if slowly { Thread.sleep(forTimeInterval: 0.001) }
+            let data =
+                slowly
+                ? try output.fileHandleForReading.read(upToCount: 4_096) ?? Data()
+                : output.fileHandleForReading.availableData
             if data.isEmpty {
                 #expect(received.isEmpty)
                 return nil
@@ -124,6 +131,9 @@ private final class RunningServer {
         #expect(process.terminationReason == .exit)
         return process.terminationStatus
     }
+
+    /// Wartet auf das Ende, ohne die Ausgabe zu lesen.
+    func waitUntilExit() { process.waitUntilExit() }
 
     func logText() throws -> String { try String(contentsOf: log, encoding: .utf8) }
 }
@@ -280,6 +290,7 @@ func falscheQuelleStartetDenServerNicht(source: String) throws {
     #expect(try found(["from": "2026-12-24", "to": "2026-12-24"]) == ["2026-12-23T23:30:00Z"])
     #expect(try found(["to": "2026-12-23"]) == ["2026-12-23T12:00:00Z"])
     #expect(try found(["from": "2026-12-25"]) == [])
+    #expect(try found(["from": "9999-12-31"]) == [])
     #expect(try found(["source": "pi", "project": "", "cursor": NSNull()]).count == 1)
     let page = try server.json("diary_list", ["limit": 1])
     let entries = try #require(page["entries"] as? [[String: Any]])
@@ -323,7 +334,19 @@ func falscheQuelleStartetDenServerNicht(source: String) throws {
         #expect(try server.readMessage()?["error"] != nil, "\(line)")
     }
     #expect(try server.request("gibt/es/nicht")["error"] != nil)
-    #expect(try server.request("tools/call", ["arguments": 5])["error"] != nil)
+    for (parameters, expected): (Any?, String) in [
+        (nil, "diary_add"), ([1], "diary_add"), (["name": 5], "diary_add"),
+        (["name": "diary_list", "arguments": [1]], "Objekt"),
+        (["name": "diary_list", "arguments": "x"], "Objekt"),
+    ] {
+        var message: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "tools/call"]
+        message["params"] = parameters
+        try server.send(message)
+        let result = try #require(try server.readMessage()?["result"] as? [String: Any])
+        #expect(result["isError"] as? Bool == true)
+        let text = (result["content"] as? [[String: Any]])?.first?["text"] as? String
+        #expect(text?.contains(expected) == true, "\(text ?? "")")
+    }
     #expect(try server.summaries("diary_list", [:]).entries == [])
     #expect(try server.finish() == 0)
 }
@@ -336,6 +359,15 @@ func falscheQuelleStartetDenServerNicht(source: String) throws {
     #expect(answer.text.contains("Tagebuch"))
     #expect(try server.logText().contains("quickwins mcp: diary_add"))
     #expect(!(try server.logText().contains("Inhalt")))
+    try FileManager.default.removeItem(at: server.diary)
+    // Der Pfad gehört ins Log, aber nicht zum Anbieter des Modells.
+    try FileManager.default.createSymbolicLink(
+        at: server.diary, withDestinationURL: server.folder.appending(path: "fehlt"))
+    let broken = try server.call("diary_list", [:])
+    #expect(broken.failed)
+    #expect(broken.text.contains("Symlink"))
+    #expect(!broken.text.contains("tagebuch.sqlite"))
+    #expect(try server.logText().contains("tagebuch.sqlite"))
     try FileManager.default.removeItem(at: server.diary)
     _ = try server.json("diary_add", ["summary": "geht wieder"])
     #expect(try server.finish() == 0)
@@ -354,4 +386,80 @@ func falscheQuelleStartetDenServerNicht(source: String) throws {
     while try server.readMessage() != nil { answered += 1 }
     #expect(answered == 20)
     #expect(try Store(url: server.diary).list().count == 20)
+}
+
+@Test func tagesendeOhneMitternachtGehoertNichtDazu() throws {
+    let server = try RunningServer(timeZone: "Africa/Cairo")
+    let store = try Store(url: server.diary)
+    // Am 24. April 2026 springt die Uhr in Kairo von 0 auf 1 Uhr.
+    let times = [
+        "2026-04-23T21:30:00Z", "2026-04-23T22:30:00Z", "2026-04-24T20:30:00Z",
+        "2026-04-24T21:30:00Z",
+    ]
+    for time in times {
+        try store.upsert(
+            Entry(
+                createdAt: Date(time, strategy: .iso8601), source: .pi, project: "", summary: time))
+    }
+    let day = ["from": "2026-04-24", "to": "2026-04-24"]
+    #expect(try server.summaries("diary_list", day).entries == [times[2], times[1]])
+}
+
+/// Füllt das Tagebuch und verlangt `count` Antworten, die alle größer als eine Pipe sind.
+private func requestLargeAnswers(_ server: RunningServer, count: Int) throws {
+    let store = try Store(url: server.diary)
+    for number in 1...50 {
+        try store.upsert(
+            Entry(
+                source: .pi, project: "demo",
+                summary: "\(number) " + String(repeating: "Wort ", count: 750)))
+    }
+    let list: [String: Any] = ["name": "diary_list", "arguments": ["limit": 50]]
+    let search: [String: Any] = [
+        "name": "diary_search", "arguments": ["limit": 50, "query": "wort"] as [String: Any],
+    ]
+    for number in 1...count {
+        try server.send([
+            "jsonrpc": "2.0", "id": number, "method": "tools/call",
+            "params": number % 2 == 0 ? list : search,
+        ])
+    }
+    try server.closeInput()
+}
+
+@Test(arguments: [false, true])
+func grosseAntwortenVermischenSichNicht(slowly: Bool) throws {
+    let server = try RunningServer()
+    try requestLargeAnswers(server, count: 6)
+    if slowly { Thread.sleep(forTimeInterval: 0.5) }
+    var seen: [Int] = []
+    while let message = try server.readMessage(slowly: slowly) {
+        seen.append(try #require(message["id"] as? Int))
+        #expect(message["result"] != nil)
+    }
+    #expect(seen.sorted() == Array(1...6))
+    #expect(try server.logText() == "")
+}
+
+@Test func werNichtMehrLiestHaeltDasEndeNichtAuf() throws {
+    let server = try RunningServer()
+    try requestLargeAnswers(server, count: 3)
+    let start = ContinuousClock.now
+    server.waitUntilExit()
+    #expect(start.duration(to: .now) < .seconds(20))
+    #expect(try server.logText() == "quickwins mcp: Beendet, ohne Antwort blieben: 3\n")
+}
+
+@Test(arguments: [
+    #"[{"jsonrpc":"2.0","method":"notifications/initialized"}]"#,
+    #"{"jsonrpc":"2.0","id":7,"result":{}}"#,
+    #"{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}"#,
+])
+func nachrichtenOhneAntwortVerzoegernDasEndeNicht(line: String) throws {
+    let server = try RunningServer()
+    try server.write(line)
+    let start = ContinuousClock.now
+    #expect(try server.finish() == 0)
+    #expect(start.duration(to: .now) < .seconds(4))
+    #expect(try server.logText() == "")
 }
