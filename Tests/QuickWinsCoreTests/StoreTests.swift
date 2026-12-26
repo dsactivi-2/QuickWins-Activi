@@ -357,6 +357,8 @@ private func statusChange(_ file: URL) throws -> [Int] {
                     INSERT INTO entry SELECT randomblob(4000) FROM n;
                     """)
             kill(getpid(), SIGKILL)
+            // Das Signal wirkt nicht sofort. Ohne die Schleife liefe die Transaktion weiter und würde bestätigt.
+            while true { sleep(1) }
         }
     }
     #expect(try !Data(contentsOf: diary.file).isEmpty)
