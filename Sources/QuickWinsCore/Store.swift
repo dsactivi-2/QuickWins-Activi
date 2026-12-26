@@ -6,6 +6,13 @@ public enum StoreError: LocalizedError, Equatable {
     case notFound(UUID)
     case missingLinkTarget(String)
     case foreignDatabase(String)
+    case noDiary(String)
+    case emptyFile(String)
+    case damaged(String)
+    case checksumMismatch(String)
+    case sameFile(String)
+    case fileExists(String)
+    case fileAccess(String, reason: String)
 
     public var errorDescription: String? {
         switch self {
@@ -19,6 +26,21 @@ public enum StoreError: LocalizedError, Equatable {
         case .foreignDatabase(let path):
             "\(path) ist kein Tagebuch von QuickWins, sondern eine andere SQLite-Datei. "
                 + "QuickWins hat nichts daran geändert."
+        case .noDiary(let path):
+            "Es gibt noch kein Tagebuch unter \(path)."
+        case .emptyFile(let path):
+            "\(path) ist leer und keine Sicherung. QuickWins hat nichts geändert."
+        case .damaged(let path):
+            "\(path) ist beschädigt oder kein Tagebuch von QuickWins. QuickWins hat nichts geändert."
+        case .checksumMismatch(let path):
+            "\(path) ist beschädigt oder wurde nach dem Sichern geändert. "
+                + "QuickWins hat das Tagebuch nicht geändert."
+        case .sameFile(let path):
+            "\(path) ist das Tagebuch selbst. Bitte eine Sicherung angeben."
+        case .fileExists(let path):
+            "\(path) gibt es schon. Bitte einen anderen Namen wählen, QuickWins überschreibt nichts."
+        case .fileAccess(let path, let reason):
+            "\(path) lässt sich nicht lesen oder schreiben: \(reason)"
         }
     }
 }
@@ -34,7 +56,26 @@ public struct Store: Sendable {
     private static let schemaVersion = 1
     /// Kennung im Dateikopf, "QWIN" in ASCII. Bleibt für immer gleich.
     private static let applicationID = 0x5157_494E
-    private let database: DatabaseQueue
+    let database: DatabaseQueue
+
+    private static let schema = """
+        CREATE TABLE entry (
+            id BLOB PRIMARY KEY NOT NULL,
+            number INTEGER NOT NULL UNIQUE,
+            createdAt REAL NOT NULL,
+            updatedAt REAL NOT NULL,
+            deletedAt REAL,
+            source TEXT NOT NULL,
+            sessionID TEXT,
+            project TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            openItems TEXT NOT NULL,
+            isEditedByHand INTEGER NOT NULL,
+            UNIQUE (source, sessionID)
+        );
+        PRAGMA application_id = \(applicationID);
+        PRAGMA user_version = \(schemaVersion);
+        """
 
     public init(url: URL) throws {
         try FileManager.default.createDirectory(
@@ -182,6 +223,17 @@ public struct Store: Sendable {
 
     /// Läuft in einer Schreibtransaktion, damit nur ein Prozess das Schema anlegt.
     private static func migrate(_ db: Database, path: String) throws {
+        let isDiary = try isDiary(db, path: path)
+        // Erst hier: An abgelehnten Dateien ändert QuickWins weder Inhalt noch Rechte. SQLite selbst
+        // kann beim Öffnen nach einem Absturz aufräumen und dabei Datei und Nebendateien ändern.
+        try restrictPermissions(path)
+        guard !isDiary else { return }
+        try db.execute(sql: schema)
+    }
+
+    /// - Returns: `false` bei einer leeren Datenbank
+    /// - Throws: `StoreError`, wenn die Datei fremd ist oder aus einer neueren Version stammt
+    private static func isDiary(_ db: Database, path: String) throws -> Bool {
         let identifier = try Int.fetchOne(db, sql: "PRAGMA application_id")!
         let version = try Int.fetchOne(db, sql: "PRAGMA user_version")!
         let objects = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sqlite_master")!
@@ -190,34 +242,50 @@ public struct Store: Sendable {
         let isEmpty = version == 0 && objects == 0 && (identifier == 0 || hasIdentifier)
         let isDiary = try hasIdentifier && version == schemaVersion && db.tableExists("entry")
         guard isEmpty || isDiary else { throw StoreError.foreignDatabase(path) }
-        // Erst hier: An abgelehnten Dateien ändert QuickWins weder Inhalt noch Rechte. SQLite selbst
-        // kann beim Öffnen nach einem Absturz aufräumen und dabei Datei und Nebendateien ändern.
-        try restrictPermissions(path)
-        guard isEmpty else { return }
-        try db.execute(
+        return isDiary
+    }
+
+    /// Prüft Kennung, Schemaversion, Spalten und jede Seite der Datei und liest jeden Eintrag.
+    /// - Returns: Zahl der gelesenen Einträge, auch der gelöschten
+    static func verify(_ db: Database, path: String) throws -> Int {
+        guard try isDiary(db, path: path) else { throw StoreError.emptyFile(path) }
+        let expected = try DatabaseQueue().write { new in
+            try new.execute(sql: schema)
+            return try structure(new)
+        }
+        guard try structure(db) == expected,
+            try String.fetchOne(db, sql: "PRAGMA integrity_check(1)") == "ok"
+        else { throw StoreError.damaged(path) }
+        do {
+            // Nicht COUNT(*): Das zählt über einen Index und übersieht Zeilen, die dort fehlen.
+            var count = 0
+            let rows = try Row.fetchCursor(db)
+            while try rows.next() != nil { count += 1 }
+            return count
+        } catch {
+            throw StoreError.damaged(path)
+        }
+    }
+
+    /// Spalten, eindeutige Schlüssel und Trigger, unabhängig von der Schreibweise des Schemas.
+    private static func structure(_ db: Database) throws -> [String] {
+        try String.fetchAll(
+            db,
             sql: """
-                CREATE TABLE entry (
-                    id BLOB PRIMARY KEY NOT NULL,
-                    number INTEGER NOT NULL UNIQUE,
-                    createdAt REAL NOT NULL,
-                    updatedAt REAL NOT NULL,
-                    deletedAt REAL,
-                    source TEXT NOT NULL,
-                    sessionID TEXT,
-                    project TEXT NOT NULL,
-                    summary TEXT NOT NULL,
-                    openItems TEXT NOT NULL,
-                    isEditedByHand INTEGER NOT NULL,
-                    UNIQUE (source, sessionID)
-                );
-                PRAGMA application_id = \(applicationID);
-                PRAGMA user_version = \(schemaVersion);
+                SELECT 'Spalte ' || name || ' ' || type || ' ' || "notnull" || ' ' || pk
+                FROM pragma_table_info('entry')
+                UNION ALL
+                SELECT 'eindeutig ' || (SELECT group_concat(name) FROM pragma_index_info(list.name))
+                FROM pragma_index_list('entry') AS list WHERE "unique" AND NOT partial
+                UNION ALL
+                SELECT 'Trigger ' || name FROM sqlite_master WHERE type = 'trigger'
+                ORDER BY 1
                 """)
     }
 }
 
 /// Beschränkt Datei und schon vorhandene Nebendateien auf den eigenen Benutzer, ohne sie zu öffnen.
-private func restrictPermissions(_ path: String) throws {
+func restrictPermissions(_ path: String) throws {
     // SQLite legt Nebendateien neben dem Ziel eines Symlinks an.
     let file = URL(filePath: path).resolvingSymlinksInPath().path
     for name in [file, file + "-journal", file + "-wal", file + "-shm"] {
