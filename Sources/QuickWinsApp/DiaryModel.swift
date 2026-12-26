@@ -193,8 +193,10 @@ extension Date {
     var dayTitle: String { formatted(Self.german.weekday(.wide).day().month(.wide)) }
     /// „Donnerstag, 24. Dezember 2026“
     var fullTitle: String { formatted(Self.german.weekday(.wide).day().month(.wide).year()) }
-    /// „Do., 24.“
-    var shortTitle: String { formatted(Self.german.weekday(.abbreviated).day()) }
+    /// „Donnerstag, 24.“
+    var shortTitle: String {
+        "\(formatted(Self.german.weekday(.wide))), \(formatted(Self.german.day()))."
+    }
     /// „Dezember 2026“
     var monthTitle: String { formatted(Self.german.month(.wide).year()) }
     var timeTitle: String {

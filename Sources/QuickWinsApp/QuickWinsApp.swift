@@ -17,6 +17,7 @@ struct QuickWinsApp: App {
             DiaryView(model: model, isSearchFocused: $isSearchFocused)
                 .frame(minWidth: 760, minHeight: 480)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1040, height: 720)
         .commands {
             CommandGroup(replacing: .newItem) {
