@@ -259,6 +259,130 @@ func abgeschnittenerSchluesselblockMitKopfzeilenVerschwindet(_ head: String) {
             == "Der private Schlüssel beginnt mit BEGIN.")
 }
 
+/// Der Wert verschwindet samt Anführungszeichen. Welches schließt, ist je Sprache verschieden.
+@Test(arguments: [
+    ("„", "“"), ("„", "”"), ("“", "”"), ("”", "”"), ("«", "»"), ("»", "«"), ("‚", "‘"), ("‘", "’"),
+    ("‹", "›"), ("›", "‹"),
+])
+func typografischeAnfuehrungszeichenVerschwindenMitDemWert(_ open: String, _ close: String) {
+    let a = fake(9)
+    for name in ["Passwort", "\(open)password\(close)", "**\(open)API-Schlüssel\(close)**"] {
+        for value in [a, "zwei \(a) Wörter", "\(a),\(a)", "a\(close)b \(a)"] {
+            let quoted = open + value + close
+            #expect(redact("\(name): \(quoted) danach") == "\(name): \(removed) danach")
+            #expect(redact("\(name)=\(quoted), danach") == "\(name)=\(removed), danach")
+            #expect(redact("(\(name): \(quoted)).") == "(\(name): \(removed)).")
+        }
+        // Nicht geschlossen: alles bis zum Zeilenende.
+        #expect(redact("\(name): \(open)zwei \(a)\nmehr") == "\(name): \(removed)\nmehr")
+    }
+    let option = "\(open)--password\(close)"
+    let quoted = "\(open)zwei \(a)\(close)"
+    #expect(redact("x --password \(quoted) y") == "x --password \(removed) y")
+    #expect(redact("[\(option), \(quoted)]") == "[\(option), \(removed)]")
+    #expect(redact("\(option) \(quoted) y") == "\(option) \(removed) y")
+    let header = "\(open)Authorization\(close)"
+    #expect(redact("\(header): \(open)Bearer \(a)").hasSuffix("\(open)Bearer \(removed)"))
+    #expect(redact("Bearer \(open)\(fake(20))") == "Bearer \(open)\(removed)")
+    #expect(
+        redact(
+            "{\(open)password\(close):\(open)a\(close),\(open)token\(close):\(open)\(a)\(close)}"
+        )
+        .contains(a) == false)
+}
+
+@Test(arguments: [
+    "Das „Passwort“ ist geändert, der «Token» abgelaufen.",
+    "„--password“ und „--token“ sind Schalter",
+    "„--password“, „--token“", "Er sagte: „Das Passwort stimmt.“", "‚Token‘ – ein Wort",
+])
+func typografischeAnfuehrungszeichenOhneWertBleiben(_ text: String) {
+    #expect(redact(text) == text)
+}
+
+@Test func erwaehnterSchluesselblockLaesstDenTextStehen() {
+    for kind in ["", "RSA ", "OPENSSH "] {
+        let begin = pem("BEGIN", kind + privateKey)
+        let end = pem("END", kind + privateKey)
+        for text in [
+            " und ", "` steht am Anfang, `",
+            "\nDer Block beginnt so. Danach folgen Zeilen mit Größe, Prüfung und Schlüssel.\n\n- Punkt 1\n",
+            "\\nIm `SecretFilter` von QuickWins am 26.12.2026 geprüft, auch mit OpenSSL und PKCS8.\\n",
+        ] {
+            #expect(redact("a \(begin)\(text)\(end) b") == "a \(removed)\(text)\(end) b")
+        }
+    }
+}
+
+/// Alles, was ein Schlüssel sein könnte, verschwindet samt dem Text daneben.
+@Test func schluesselImBlockVerschwindetNebenText() {
+    let begin = pem("BEGIN", privateKey)
+    let end = pem("END", privateKey)
+    let prose = "\nDas ist ein ganz normaler Satz, der vor oder nach dem Schlüssel steht.\n"
+    let key = fake(64)
+    func pieces(_ length: Int) -> String {
+        stride(from: 0, to: 64, by: length).map { String(key.dropFirst($0).prefix(length)) }
+            .joined(separator: " ")
+    }
+    for body in [
+        key, "    12\t" + key, "2026-12-26 INFO server: " + key, "\u{1b}[32m" + key + "\u{1b}[0m",
+        "> " + key,
+        pieces(1), pieces(2), pieces(4), pieces(7), fake(12), String(repeating: "A", count: 64),
+        "Q7xAbC+/9Zkw==", "",
+    ] {
+        #expect(redact("a \(begin)\n\(body)\n\(end) b") == "a \(removed) b", "\(body)")
+    }
+    for body in [key, pieces(3), pieces(4), pieces(7), fake(12), String(repeating: "A", count: 64)]
+    {
+        for text in [prose + body + "\n", "\n" + body + prose, prose + body + prose] {
+            #expect(redact("a \(begin)\(text)\(end) b") == "a \(removed) b", "\(body)")
+        }
+    }
+}
+
+@Test(arguments: ["\n", "\r\n", "\r"])
+func offenesAnfuehrungszeichenEndetAmZeilenende(_ newline: String) {
+    let a = fake(9)
+    for (quote, kept) in [("\"", "\""), ("'", "'"), ("„", "")] {
+        #expect(
+            redact("password=\(quote)\(a) \(a)\(newline)name=\"x\"\(newline)mehr")
+                == "password=\(kept)\(removed)\(newline)name=\"x\"\(newline)mehr")
+    }
+}
+
+@Test func ungewoehnlicheSchreibweisenVerschwinden() {
+    let a = fake(9)
+    for (text, expected) in [
+        ("password=ab\"&\(a) x", "password=\(removed) x"),
+        ("password='a'\"\(a)\" x\ny", "password='\(removed)\ny"),
+        ("password='a'\(a) x\ny", "password='\(removed)\ny"),
+        ("password='a'\"zwei \(a)\" x", "password='\(removed)"),
+        ("[\"password='\(a)'\",\"-v\"]", "[\"password='\(removed)'\",\"-v\"]"),
+        ("\"--password\" \"\(a)\" x", "\"--password\" \"\(removed)\" x"),
+        ("'--password' 'zwei \(a)' x", "'--password' '\(removed)' x"),
+        ("Authorization:\\ Bearer\\ \(a) x", "Authorization:\\ Bearer\\ \(removed) x"),
+        ("Authorization:\\\\ Bearer\\\\ \(a) x", "Authorization:\\\\ Bearer\\\\ \(removed) x"),
+        ("password.value=\(a) x", "password.value=\(removed) x"),
+        ("password-1=\(a) x", "password-1=\(removed) x"),
+        ("api-key-2: \(a) x", "api-key-2: \(removed) x"),
+        ("API  Key: \(a) x", "API  Key: \(removed) x"),
+        ("Secret  Access  Key: \(a) x", "Secret  Access  Key: \(removed) x"),
+        ("password\u{200b}=\(a) x", "password\u{200b}=\(removed) x"),
+        ("password\u{feff}: \(a) x", "password\u{feff}: \(removed) x"),
+    ] {
+        #expect(redact(text) == expected)
+        #expect(redact(expected) == expected)
+    }
+}
+
+@Test(arguments: [
+    "Die Option \"--password\" ist neu", "\"--password\" \"--verbose\"", "event.value=12, name-1=x",
+    "`--password` `--token`",
+])
+func aehnlicheSchreibweisenBleiben(_ text: String) {
+    #expect(redact(text) == text)
+}
+
 @Test func bearerHeaderVerlierenNurDenWert() {
     let value = fake(40)
     let letters = fake(12, "abcdef")
@@ -533,8 +657,9 @@ func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
 @Test func vieleNamenVorLangerFolgeBleibenSchnell() {
     for name in [
         "pw=", "pw: ", "a_KEY=", "PWD=/", "--token a", "bearer=", "authorization:", "primary_key=",
+        "pw=„", "pw='a'",
     ] {
-        for tail in ["?", " ", "a", "\"", "\\", "/", "=", "[", ";", "1"] {
+        for tail in ["?", " ", "a", "\"", "\\", "/", "=", "[", ";", "1", "„", "“ "] {
             let text =
                 String(repeating: name, count: 20_000 / name.utf8.count)
                 + String(repeating: tail, count: 20_000)
@@ -709,7 +834,7 @@ func langeFolgenLassenNichtsStehen(_ count: Int) {
         "Authorization: Bearer ", "sk-", "ghp_", "eyJ", "Wort", fake(8), fake(40),
         pem("BEGIN", privateKey),
         pem("END", privateKey), "Authorization: Bearer Bearer ", "\\token: =", "password=[];", "-",
-        "secret_", "**", "ä",
+        "secret_", "**", "ä", "„", "“", "’", "\r", "\\ ", "-1", ".value", "\u{200b}",
     ]
     // Feste Folge, damit ein Fehler wiederholbar bleibt.
     var state: UInt64 = 42
@@ -741,6 +866,15 @@ func langeFolgenLassenNichtsStehen(_ count: Int) {
     }
 }
 
+private let ungewoehnlicheFolgen: [String] = [
+    "„", "“", "’", "password=„", "password=„a", "password=„a“ ", "password=„a’“b",
+    "„password“: “", "password='a'\"", "\"pw='a'\"", "\"--password\" \"", "key  ", "\\ ",
+    "password=\\ ",
+    "\r", "password=\"a\r", "-1", "password-1.value", "password\u{200b}",
+    pem("BEGIN", privateKey) + " und ",
+    pem("BEGIN", privateKey) + " und " + pem("END", privateKey),
+]
+
 @Test(
     .serialized,
     arguments: [
@@ -765,12 +899,12 @@ func langeFolgenLassenNichtsStehen(_ count: Int) {
         "https:\\/\\/host:8080\\/a,",
         "https://host:8080/a,", "null | ", "--", "--password ", "--password \"", "--token null | ",
         "a_KEY=",
-    ])
+    ] + ungewoehnlicheFolgen)
 func einMegabyteBrauchtNurLineareZeit(_ part: String) {
     // Der Text muss auch dann ganz gefiltert werden, wenn der ungünstige Teil davor steht.
     let openings =
         part.utf8.count < 3
-        ? ["", "password=\"", "db://u:", pem("BEGIN", privateKey)]
+        ? ["", "password=\"", "password=„", "db://u:", pem("BEGIN", privateKey)]
         : [part == "null | " ? "token: " : ""]
     for prefix in openings {
         let secret = "ghp" + "_" + fake(36)
