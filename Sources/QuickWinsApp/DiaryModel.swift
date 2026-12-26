@@ -2,52 +2,120 @@ import Foundation
 import Observation
 import QuickWinsCore
 
-/// Alles, was die Ansichten zeigen. Woher Einträge kommen und wohin sie gehen, bestimmen `load`
-/// und `store`.
+/// Alles, was die Ansichten zeigen. Gelesen, gesucht und geschrieben wird abseits des Main Threads.
 @MainActor @Observable
 final class DiaryModel {
-    @ObservationIgnored var load: () throws -> [Entry]
-    @ObservationIgnored var store: (Entry) throws -> Void
+    /// So viele Einträge zeigt eine Seite, danach kommt „Weitere anzeigen“.
+    static let pageSize = 50
 
-    private(set) var days: [DiaryDay] = []
+    @ObservationIgnored private let file: DiaryFile
+    @ObservationIgnored private var search: Task<Void, Never>?
+
+    private(set) var diary = Diary()
     private(set) var failure: String?
-    var selectedDay: Date?
-    var searchText = ""
+    var selectedDay: Date? {
+        didSet { if selectedDay != oldValue { shownCount = Self.pageSize } }
+    }
+    var filter = EntryFilter() {
+        didSet { if filter != oldValue { find(afterTyping: filter.text != oldValue.text) } }
+    }
+    /// Treffer zum zuletzt fertig gesuchten Filter. Solange die Suche läuft, bleiben die alten stehen.
+    private(set) var hits: Hits?
+    private(set) var shownCount = pageSize
     var draft: EntryDraft?
+    /// Eintrag, dessen Löschen noch bestätigt werden muss.
+    var deletion: Entry?
+    var deletionFailure: String?
+    /// Eintrag, zu dem der Fokus springen soll, weil der bisherige Ort gleich verschwindet.
+    var focusRequest: Entry.ID?
 
-    init(load: @escaping () throws -> [Entry], store: @escaping (Entry) throws -> Void) {
-        self.load = load
-        self.store = store
-        reload()
+    init(file: DiaryFile) {
+        self.file = file
     }
 
-    var isSearching: Bool {
-        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    var isReading: Bool { diary.version == 0 && failure == nil }
+    var currentDay: DiaryDay? { diary.days.first { $0.date == selectedDay } }
 
-    var results: [DiaryDay] {
-        days.compactMap { day in
-            let hits = day.entries.filter { $0.matches(searchText) }
-            return hits.isEmpty ? nil : DiaryDay(date: day.date, entries: hits)
+    /// Übernimmt laufend, was andere Programme schreiben. Nach einem Fehler geht es erst mit
+    /// „Erneut versuchen“ weiter.
+    func follow() async {
+        while !Task.isCancelled {
+            if failure == nil { await refresh() }
+            try? await Task.sleep(for: .seconds(1))
         }
     }
 
-    var currentDay: DiaryDay? { days.first { $0.date == selectedDay } }
+    /// Was die Seite gerade zeigt: Treffer oder der gewählte Tag, bis zur Obergrenze.
+    var shown: [DiaryDay] {
+        (hits?.days ?? currentDay.map { [$0] } ?? []).limited(to: shownCount)
+    }
 
-    func reload() {
+    func refresh() async {
         do {
-            days = DiaryDay.group(try load())
+            let latest = try await file.read(since: diary.version)
             failure = nil
-            if currentDay == nil { selectedDay = days.first?.date }
+            // Zwei Läufe können sich überholen, der ältere Stand zählt dann nicht mehr.
+            if let latest, latest.version > diary.version { show(latest) }
         } catch {
-            days = []
-            failure = error.localizedDescription
+            diary = Diary()
+            hits = nil
+            failure = readable(error)
         }
+    }
+
+    private func show(_ latest: Diary) {
+        let last = currentDay?.entries.prefix(shownCount).last?.id
+        diary = latest
+        if filter.isActive {
+            find(afterTyping: false)
+        } else if let day = currentDay {
+            keepShown(last, in: day.entries)
+        }
+        if currentDay == nil { selectedDay = diary.days.first?.date }
+    }
+
+    /// Neue Einträge davor schieben den letzten gezeigten nicht von der Seite, er könnte den Fokus
+    /// haben.
+    private func keepShown(_ last: Entry.ID?, in entries: [Entry]) {
+        guard let last, let index = entries.firstIndex(where: { $0.id == last }) else { return }
+        shownCount = max(shownCount, index + 1)
+    }
+
+    private func find(afterTyping: Bool) {
+        search?.cancel()
+        guard filter.isActive else {
+            hits = nil
+            shownCount = Self.pageSize
+            return
+        }
+        let (filter, days) = (filter, diary.days)
+        search = Task {
+            if afterTyping { try? await Task.sleep(for: .milliseconds(200)) }
+            guard let found = await Hits.find(filter, in: days), !Task.isCancelled else { return }
+            let last = hits?.entries.prefix(shownCount).last?.id
+            if hits?.filter == filter {
+                keepShown(last, in: found.entries)
+            } else {
+                shownCount = Self.pageSize
+            }
+            hits = found
+        }
+    }
+
+    func open(_ day: Date) {
+        filter = EntryFilter()
+        selectedDay = day
+    }
+
+    func showMore() {
+        let count = shownCount
+        shownCount += Self.pageSize
+        focusRequest = shown.flatMap(\.entries).dropFirst(count).first?.id
     }
 
     /// Ein unlesbares Tagebuch nimmt auch keinen neuen Eintrag an.
     func newEntry() {
-        guard failure == nil, draft == nil else { return }
+        guard failure == nil, !isReading, draft == nil else { return }
         draft = EntryDraft(Entry(source: .manual, project: "", summary: ""), isNew: true)
     }
 
@@ -57,39 +125,116 @@ final class DiaryModel {
     }
 
     func cancelDraft() {
-        guard let draft else { return }
+        guard let draft, !draft.isSaving else { return }
         if draft.hasChanges { draft.asksToDiscard = true } else { self.draft = nil }
     }
 
     /// Schließt den Entwurf erst, wenn der Eintrag wirklich gespeichert ist.
-    func save(_ draft: EntryDraft, now: Date = Date()) {
-        guard draft.canSave else { return }
+    func save(_ draft: EntryDraft, now: Date = Date()) async {
+        guard draft.canSave, !draft.isSaving else { return }
         guard draft.hasChanges else {
             self.draft = nil
             return
         }
         let entry = draft.entry(savedAt: now)
+        let wasNew = draft.isNew
+        draft.isSaving = true
+        draft.failure = nil
+        defer { draft.isSaving = false }
         do {
-            try store(entry)
+            let saved = try await file.save(entry, replacing: wasNew ? nil : draft.original)
+            // Was während des Sicherns getippt wurde, bleibt im Formular stehen.
+            if draft.entry(savedAt: now) == entry { self.draft = nil } else { draft.stored(saved) }
+        } catch let error as StoreError {
+            switch error {
+            case .changedMeanwhile: draft.detach("geändert. Die andere Fassung steht im Tagebuch.")
+            case .notFound: draft.detach("gelöscht.")
+            default: draft.failure = readable(error)
+            }
+            return await refresh()
         } catch {
-            draft.failure = error.localizedDescription
+            draft.failure = readable(error)
             return
         }
-        self.draft = nil
-        reload()
-        if draft.isNew {
-            searchText = ""
-            selectedDay = days.first { $0.entries.contains { $0.id == entry.id } }?.date
+        await refresh()
+        guard wasNew,
+            let day = diary.days.first(where: { $0.entries.contains { $0.id == entry.id } })
+        else { return }
+        open(day.date)
+        keepShown(entry.id, in: day.entries)
+    }
+
+    /// Löscht nur die Fassung, die beim Nachfragen zu sehen war.
+    func delete(_ entry: Entry) async {
+        let entries = shown.flatMap(\.entries)
+        do {
+            try await file.delete(entry)
+        } catch StoreError.notFound {
+            // Ein anderes Programm war schneller, das Ziel ist erreicht.
+        } catch StoreError.changedMeanwhile {
+            deletionFailure =
+                "Der Eintrag wurde inzwischen von einem anderen Programm geändert. Lies die neue "
+                + "Fassung und lösche sie dann, wenn du willst."
+            return await refresh()
+        } catch {
+            deletionFailure = readable(error)
+            return await refresh()
         }
+        await refresh()
+        // Erst wenn der Eintrag von der Seite ist, stimmt der Ort seines Nachbarn.
+        await search?.value
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        focusRequest = (entries.dropFirst(index + 1).first ?? entries.prefix(index).last)?.id
     }
 }
 
-struct DiaryDay: Equatable, Identifiable {
-    var date: Date
-    var entries: [Entry]
+/// Stand des ganzen Tagebuchs, fertig für die Anzeige.
+struct Diary: Sendable {
+    /// Steigt mit jedem neuen Stand. 0: noch nicht gelesen.
+    var version = 0
+    var days: [DiaryDay] = []
+    var months: [DiaryMonth] = []
+    var projects: [String] = []
+    var sources: [Source] = []
+
+    init() {}
+
+    init(version: Int, entries: some Collection<Entry>) {
+        self.version = version
+        days = DiaryDay.group(entries)
+        for day in days {
+            let title = day.date.monthTitle
+            if months.last?.title == title {
+                months[months.count - 1].days.append(day)
+            } else {
+                months.append(DiaryMonth(title: title, days: [day]))
+            }
+        }
+        projects = Set(entries.map(\.projectTitle)).sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        }
+        let used = Set(entries.map(\.source))
+        sources = Source.allCases.filter(used.contains)
+    }
+}
+
+struct DiaryMonth: Identifiable, Sendable {
+    var title: String
+    var days: [DiaryDay]
+    var id: String { title }
+}
+
+struct DiaryDay: Equatable, Identifiable, Sendable {
+    let date: Date
+    let entries: [Entry]
+    let openCount: Int
     var id: Date { date }
 
-    var openCount: Int { entries.reduce(0) { $0 + $1.openLines.count } }
+    init(date: Date, entries: [Entry]) {
+        self.date = date
+        self.entries = entries
+        openCount = entries.reduce(0) { $0 + $1.openLines.count }
+    }
 
     /// „3 Einträge“ und, falls vorhanden, „2 offen“.
     var counts: [String] {
@@ -98,25 +243,93 @@ struct DiaryDay: Equatable, Identifiable {
     }
 
     /// Neuester Tag zuerst, innerhalb eines Tages in der Reihenfolge des Geschehens.
-    static func group(_ entries: [Entry], calendar: Calendar = .current) -> [DiaryDay] {
+    static func group(_ entries: some Collection<Entry>, calendar: Calendar = .current)
+        -> [DiaryDay]
+    {
         Dictionary(grouping: entries.filter { $0.deletedAt == nil }) {
             calendar.startOfDay(for: $0.createdAt)
         }
-        .map { DiaryDay(date: $0, entries: $1.sorted { $0.createdAt < $1.createdAt }) }
+        .map { date, entries in
+            DiaryDay(
+                date: date,
+                // Ohne die Kennung tauschten gleichzeitige Einträge bei jedem Lesen die Plätze.
+                entries: entries.sorted {
+                    ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString)
+                })
+        }
         .sorted { $0.date > $1.date }
+    }
+}
+
+/// Suchwörter, Projekt und Quelle. Alle drei müssen passen.
+struct EntryFilter: Equatable, Sendable {
+    var text = ""
+    var project: String?
+    var source: Source?
+
+    var isActive: Bool { !text.trimmed.isEmpty || project != nil || source != nil }
+
+    /// „Suche nach „Regal“, Projekt Lager, Quelle Codex“
+    var title: String {
+        [
+            text.trimmed.isEmpty ? nil : "Suche nach „\(text.trimmed)“",
+            project.map { "Projekt \($0)" }, source.map { "Quelle \($0.title)" },
+        ].compactMap(\.self).joined(separator: ", ")
+    }
+
+    func matches(_ entry: Entry) -> Bool {
+        (project == nil || project == entry.projectTitle)
+            && (source == nil || source == entry.source) && entry.matches(text)
+    }
+}
+
+/// Treffer einer Suche, neuester Tag zuerst.
+struct Hits: Sendable {
+    var filter: EntryFilter
+    var entries: [Entry]
+    var days: [DiaryDay]
+
+    /// - Returns: `nil`, wenn die Suche unterwegs abgebrochen wurde
+    @concurrent static func find(_ filter: EntryFilter, in days: [DiaryDay]) async -> Hits? {
+        var hits = Hits(filter: filter, entries: [], days: [])
+        for day in days {
+            if Task.isCancelled { return nil }
+            let entries = day.entries.filter(filter.matches)
+            guard !entries.isEmpty else { continue }
+            hits.entries += entries
+            hits.days.append(DiaryDay(date: day.date, entries: entries))
+        }
+        return hits
+    }
+}
+
+extension [DiaryDay] {
+    /// Die ersten Einträge über alle Tage hinweg.
+    func limited(to count: Int) -> [DiaryDay] {
+        var rest = count
+        var limited: [DiaryDay] = []
+        for day in self where rest > 0 {
+            limited.append(
+                day.entries.count <= rest
+                    ? day : DiaryDay(date: day.date, entries: [Entry](day.entries.prefix(rest)))
+            )
+            rest -= day.entries.count
+        }
+        return limited
     }
 }
 
 /// Ein Eintrag, während er im Formular steht.
 @MainActor @Observable
 final class EntryDraft: Identifiable {
-    let original: Entry
-    let isNew: Bool
+    private(set) var original: Entry
+    private(set) var isNew: Bool
     var project: String
     var summary: String
     var openItems: String
     var failure: String?
     var asksToDiscard = false
+    var isSaving = false
 
     init(_ entry: Entry, isNew: Bool) {
         original = entry
@@ -124,6 +337,22 @@ final class EntryDraft: Identifiable {
         project = entry.project
         summary = entry.summary
         openItems = entry.openItems
+    }
+
+    /// Ab jetzt eine Änderung an dem Eintrag, der gerade gespeichert wurde.
+    func stored(_ entry: Entry) {
+        original = entry
+        isNew = false
+    }
+
+    /// Ein anderes Programm hat denselben Eintrag angefasst. Der Text im Formular wird zu einem
+    /// eigenen neuen Eintrag desselben Tages, damit keine Fassung verloren geht.
+    func detach(_ change: String) {
+        original = Entry(createdAt: original.createdAt, source: .manual, project: "", summary: "")
+        isNew = true
+        failure =
+            "Ein anderes Programm hat den Eintrag inzwischen \(change) „Sichern“ legt deinen Text "
+            + "als neuen Eintrag an."
     }
 
     var canSave: Bool { !summary.trimmed.isEmpty }

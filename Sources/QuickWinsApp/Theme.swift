@@ -38,7 +38,11 @@ enum Theme {
 
     /// Macht die mitgelieferten Schriften in diesem Prozess bekannt.
     static func registerFonts() {
-        let urls = Bundle.module.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts") ?? []
+        // `Bundle.module` sucht neben `Contents` oder im Bauordner, nicht in `Contents/Resources`.
+        let packaged = Bundle.main.url(
+            forResource: "quickwins-activi_QuickWinsApp", withExtension: "bundle")
+        let bundle = packaged.flatMap(Bundle.init(url:)) ?? Bundle.module
+        let urls = bundle.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts") ?? []
         CTFontManagerRegisterFontURLs(urls as CFArray, .process, true, nil)
     }
 }

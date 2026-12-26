@@ -17,14 +17,42 @@ struct DiaryView: View {
                 content(isNarrow: isNarrow)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .sheet(item: $model.draft) {
+                EntryEditor(model: model, draft: $0, maxHeight: window.size.height)
+            }
         }
         .background(Theme.page)
         // Die Fensterknöpfe stehen auf der Seitenleiste, eine eigene Titelleiste gibt es nicht.
         .ignoresSafeArea()
-        .sheet(item: $model.draft) { EntryEditor(model: model, draft: $0) }
+        .alert(
+            "Eintrag löschen?", isPresented: isPresent($model.deletion), presenting: model.deletion
+        ) { entry in
+            // Die Eingabetaste behält den Eintrag, wie bei „Änderungen verwerfen?“.
+            Button("Abbrechen", role: .cancel) {}.keyboardShortcut(.defaultAction)
+            Button("Löschen (⌘D)") { Task { await model.delete(entry) } }.keyboardShortcut("d")
+        } message: { entry in
+            Text(
+                "\(entry.projectTitle), \(entry.createdAt.fullTitle), \(entry.createdAt.timeTitle) "
+                    + "Uhr. Der Text wird entfernt und lässt sich nicht zurückholen.")
+        }
+        .background {
+            // Zwei Hinweise an derselben Ansicht verdrängen einander.
+            Color.clear.alert(
+                "Nicht gelöscht", isPresented: isPresent($model.deletionFailure),
+                presenting: model.deletionFailure
+            ) { _ in
+                Button("OK") {}
+            } message: {
+                Text($0)
+            }
+        }
     }
 
-    private var hasEntries: Bool { model.failure == nil && !model.days.isEmpty }
+    private var hasEntries: Bool { !model.diary.days.isEmpty }
+
+    private func isPresent<Value>(_ value: Binding<Value?>) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
+    }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -57,8 +85,12 @@ struct DiaryView: View {
         if let failure = model.failure {
             NoticePage(
                 title: "Das Tagebuch lässt sich nicht öffnen", text: failure,
-                action: "Erneut versuchen", perform: model.reload)
-        } else if model.days.isEmpty {
+                action: "Erneut versuchen", perform: { Task { await model.refresh() } })
+        } else if model.isReading {
+            Text("Das Tagebuch wird geöffnet.")
+                .font(Theme.text())
+                .foregroundStyle(Theme.soft)
+        } else if !hasEntries {
             NoticePage(
                 title: "Hier beginnt dein Tagebuch",
                 text: """
@@ -67,16 +99,25 @@ struct DiaryView: View {
                     """,
                 action: "Ersten Eintrag schreiben", showsMark: true, perform: model.newEntry)
         } else {
-            let results = model.isSearching ? model.results : []
-            let shown = model.isSearching ? results.flatMap(\.entries) : model.currentDay?.entries
-            let openItems = OpenItem.all(in: shown ?? [])
+            let openItems = OpenItem.all(in: model.shown.flatMap(\.entries))
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    SearchField(text: $model.searchText, isFocused: $isSearchFocused)
-                        .padding(.top, 30)
-                        .padding(.bottom, Theme.square / 2)
-                        .padding(.horizontal, Theme.edge)
-                    page(results: results, openItems: isNarrow ? openItems : [])
+                    HStack(alignment: .firstTextBaseline, spacing: Theme.square) {
+                        SearchField(text: $model.filter.text, isFocused: $isSearchFocused)
+                        FilterMenu(name: "Projekt", value: model.filter.project ?? "Alle Projekte")
+                        {
+                            ProjectPicker(model: model)
+                        }
+                        FilterMenu(
+                            name: "Quelle", value: model.filter.source?.title ?? "Alle Quellen"
+                        ) {
+                            SourcePicker(model: model)
+                        }
+                    }
+                    .padding(.top, 30)
+                    .padding(.bottom, Theme.square / 2)
+                    .padding(.horizontal, Theme.edge)
+                    page(openItems: isNarrow ? openItems : [])
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if !isNarrow && !openItems.isEmpty {
@@ -84,20 +125,79 @@ struct DiaryView: View {
                     OpenPanel(items: openItems)
                         .frame(width: 270)
                         // Wie die Seite daneben beginnt die Liste bei jedem Tag wieder oben.
-                        .id(model.isSearching ? nil : model.selectedDay)
+                        .id(model.hits == nil ? model.selectedDay : nil)
                 }
             }
         }
     }
 
-    @ViewBuilder private func page(results: [DiaryDay], openItems: [OpenItem]) -> some View {
-        if model.isSearching {
-            SearchPage(model: model, results: results, openItems: openItems)
+    @ViewBuilder private func page(openItems: [OpenItem]) -> some View {
+        if let hits = model.hits {
+            SearchPage(model: model, hits: hits, openItems: openItems)
         } else if let day = model.currentDay {
-            DayPage(day: day, openItems: openItems, edit: model.edit)
+            DayPage(model: model, day: day, openItems: openItems)
                 .id(day.id)
         } else {
             Theme.page
+        }
+    }
+}
+
+/// Auswahl neben der Suche, so ruhig wie Nebentext.
+private struct FilterMenu<Content: View>: View {
+    let name: String
+    let value: String
+    @ViewBuilder let content: Content
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        Menu {
+            content.pickerStyle(.inline).labelsHidden()
+        } label: {
+            HStack(spacing: 5) {
+                Text(value).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true)
+            }
+            .font(Theme.text(14))
+            .foregroundStyle(Theme.soft)
+            .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .frame(maxWidth: 130, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
+        .focused($isFocused)
+        .modifier(FocusFrame(isFocused: isFocused))
+        .accessibilityLabel("Nach \(name) filtern")
+        .accessibilityValue(value)
+        .help("Nach \(name) filtern")
+    }
+}
+
+/// Dieselbe Auswahl steht neben der Suche und im Menü „Filter“.
+struct ProjectPicker: View {
+    @Bindable var model: DiaryModel
+
+    var body: some View {
+        let gone = model.filter.project.map { model.diary.projects.contains($0) ? [] : [$0] } ?? []
+        Picker("Projekt", selection: $model.filter.project) {
+            Text("Alle Projekte").tag(String?.none)
+            ForEach(gone + model.diary.projects, id: \.self) { Text($0).tag(String?.some($0)) }
+        }
+    }
+}
+
+struct SourcePicker: View {
+    @Bindable var model: DiaryModel
+
+    var body: some View {
+        let gone = model.filter.source.map { model.diary.sources.contains($0) ? [] : [$0] } ?? []
+        Picker("Quelle", selection: $model.filter.source) {
+            Text("Alle Quellen").tag(Source?.none)
+            ForEach(gone + model.diary.sources, id: \.self) {
+                Text($0.title).tag(Source?.some($0))
+            }
         }
     }
 }
@@ -144,28 +244,20 @@ private struct SearchField: View {
 
 /// Alle Tage, nach Monaten.
 private struct DayList: View {
-    @Bindable var model: DiaryModel
+    let model: DiaryModel
     @FocusState private var isFocused: Bool
-
-    private var months: [(title: String, days: [DiaryDay])] {
-        model.days.chunked { $0.date.monthTitle }
-    }
 
     /// Während der Suche ist kein Tag gewählt. Ein Klick auf einen Tag beendet sie.
     private var selection: Binding<Date?> {
         Binding(
-            get: { model.isSearching ? nil : model.selectedDay },
-            set: { day in
-                guard let day else { return }
-                model.searchText = ""
-                model.selectedDay = day
-            }
+            get: { model.filter.isActive ? nil : model.selectedDay },
+            set: { if let day = $0 { model.open(day) } }
         )
     }
 
     var body: some View {
         List(selection: selection) {
-            ForEach(months, id: \.title) { month in
+            ForEach(model.diary.months) { month in
                 Text(month.title)
                     .font(Theme.text(14))
                     .foregroundStyle(Theme.soft)
@@ -255,20 +347,6 @@ private struct NoticePage: View {
                 .frame(maxWidth: 420)
                 .padding(Theme.edge)
                 .frame(maxWidth: .infinity, minHeight: page.size.height)
-            }
-        }
-    }
-}
-
-extension Array {
-    /// Teilt in Abschnitte aufeinanderfolgender Elemente mit gleichem Titel.
-    func chunked(by title: (Element) -> String) -> [(title: String, days: [Element])] {
-        reduce(into: []) { chunks, element in
-            let key = title(element)
-            if chunks.last?.title == key {
-                chunks[chunks.count - 1].days.append(element)
-            } else {
-                chunks.append((key, [element]))
             }
         }
     }

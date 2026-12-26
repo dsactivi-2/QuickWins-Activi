@@ -179,6 +179,15 @@ class DesignTests(unittest.TestCase):
         self.assertEqual(info["CFBundleDevelopmentRegion"], "de")
         self.assertEqual(info["CFBundleLocalizations"], ["de"])
 
+    def test_app_paket_nennt_version_und_kleinstes_macos(self):
+        info = plistlib.loads((ROOT / "Sources/QuickWinsApp/Info.plist").read_bytes())
+        package = (ROOT / "Package.swift").read_text(encoding="utf-8")
+        model = (ROOT / "Sources/QuickWinsCore/Model.swift").read_text(encoding="utf-8")
+        minimum = re.search(r"\.macOS\(\.v(\d+)\)", package)[1]
+        version = re.search(r'quickWinsVersion = "([^"]+)"', model)[1]
+        self.assertEqual(info["LSMinimumSystemVersion"], f"{minimum}.0")
+        self.assertEqual(info["CFBundleShortVersionString"], version)
+
     def test_links_und_nebentext_sind_lesbar(self):
         nav = ["a", ".bar a"]
         texts = {

@@ -12,18 +12,22 @@ import Testing
     }
 }
 
-@MainActor @Test func seiteBautAlleEintraegeAuf() {
-    let entries = (0..<60).map { Entry(source: .codex, project: "p", summary: "Eintrag \($0)") }
-    let page = NSHostingView(
-        rootView: DayPage(day: DiaryDay(date: Date(), entries: entries), edit: { _ in }))
-    page.frame = NSRect(x: 0, y: 0, width: 760, height: 480)
-    page.layoutSubtreeIfNeeded()
+/// Alle Ansichten unterhalb von `view`, die `Kind` sind.
+@MainActor private func subviews<Kind: NSView>(_ kind: Kind.Type, in view: NSView) -> [Kind] {
+    ((view as? Kind).map { [$0] } ?? []) + view.subviews.flatMap { subviews(kind, in: $0) }
+}
 
-    func probes(in view: NSView) -> Int {
-        view.subviews.reduce(view is ScrollProbe.ProbeView ? 1 : 0) { $0 + probes(in: $1) }
-    }
-    // Eine Sonde je Eintrag und eine für die Seite. Fehlen welche, ist die Seitenhöhe nur geschätzt.
-    #expect(probes(in: page) == 61)
+@MainActor @Test func seiteBautAlleGezeigtenEintraegeAuf() async throws {
+    let diary = try await TestDiary(
+        (0..<60).map { Entry(source: .codex, project: "p", summary: "Eintrag \($0)") })
+    let page = DayPage(model: diary.model, day: try #require(diary.model.currentDay))
+    // Eine Sonde je Eintrag, eine für die Seite, eine für „Weitere anzeigen“. Fehlen
+    // welche, ist die Seitenhöhe nur geschätzt.
+    let window = hidden(page, width: 760, height: 480)
+    #expect(subviews(ScrollProbe.ProbeView.self, in: window.contentView!).count == 52)
+    diary.model.showMore()
+    settle(window)
+    #expect(subviews(ScrollProbe.ProbeView.self, in: window.contentView!).count == 61)
 }
 
 private struct DiaryHost: View {
@@ -51,54 +55,56 @@ private struct DiaryHost: View {
 
 /// Alle Bildlaufbereiche außer der Tagesliste, von links nach rechts.
 @MainActor private func scrollViews(_ window: NSWindow) -> [NSScrollView] {
-    func all(in view: NSView) -> [NSScrollView] {
-        ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap { all(in: $0) }
-    }
-    return all(in: window.contentView!)
+    subviews(NSScrollView.self, in: window.contentView!)
         .filter { !($0.documentView is NSTableView) }
         .sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
 }
 
-@MainActor @Test func nochOffenStehtRechtsOderUnterDenEintraegen() {
+@MainActor @Test func nochOffenStehtRechtsOderUnterDenEintraegen() async throws {
     Theme.registerFonts()
     /// Breite der Einträge und Höhe ihrer ganzen Seite.
-    func page(_ width: CGFloat, openItems: String) -> CGSize {
+    func page(_ width: CGFloat, openItems: String) async throws -> CGSize {
         let entry = Entry(source: .codex, project: "p", summary: "s", openItems: openItems)
-        let host = DiaryHost(model: SampleData.model([entry]))
+        let host = DiaryHost(model: try await TestDiary([entry]).model)
         let views = scrollViews(hidden(host, width: width, height: 720))
         #expect(views.count == 1)
         return CGSize(
             width: views.first?.frame.width ?? 0,
             height: views.first?.documentView?.frame.height ?? 0)
     }
-    let wide = (with: page(1040, openItems: "Test"), without: page(1040, openItems: ""))
+    let wide = (
+        with: try await page(1040, openItems: "Test"),
+        without: try await page(1040, openItems: "")
+    )
     #expect(wide.with.width == wide.without.width - 271, "breit: rechte Spalte mit Trennlinie")
 
     // So viele Punkte, dass die Seite höher wird als das Fenster.
     let many = String(repeating: "Test\n", count: 20)
-    let narrow = (with: page(760, openItems: many), without: page(760, openItems: ""))
+    let narrow = (
+        with: try await page(760, openItems: many), without: try await page(760, openItems: "")
+    )
     #expect(narrow.with.width == narrow.without.width)
     #expect(narrow.with.height > narrow.without.height + 400, "schmal: unter den Einträgen")
 }
 
-@MainActor @Test func neueSeiteBeginntOben() {
+@MainActor @Test func neueSeiteBeginntOben() async throws {
     Theme.registerFonts()
     let entries = (0..<40).map { index in
         Entry(
             createdAt: Date(timeIntervalSince1970: index < 20 ? 0 : 200_000), source: .codex,
             project: "p", summary: "Eintrag \(index)", openItems: "Test\nTest")
     }
-    let model = SampleData.model(entries)
+    let model = try await TestDiary(entries).model
     let window = hidden(DiaryHost(model: model), width: 1040, height: 720)
 
-    func starts(_ change: () -> Void) {
+    func starts(_ change: () async throws -> Void) async rethrows {
         let before = scrollViews(window)
         #expect(before.count == 2)
         for view in before {
             view.contentView.scroll(to: CGPoint(x: 0, y: 300))
             #expect(view.contentView.bounds.minY == 300)
         }
-        change()
+        try await change()
         settle(window)
         let after = scrollViews(window)
         #expect(after.count == 2)
@@ -106,9 +112,66 @@ private struct DiaryHost: View {
             #expect(view.contentView.bounds.minY == -view.contentView.contentInsets.top)
         }
     }
-    starts { model.selectedDay = model.days[1].date }
-    starts { model.searchText = "Eintrag" }
-    starts { model.searchText = "" }
+    await starts { model.selectedDay = model.diary.days[1].date }
+    try await starts {
+        model.filter.text = "Eintrag"
+        try await eventually { model.hits != nil }
+    }
+    await starts { model.filter.text = "" }
+}
+
+@MainActor @Test func neuesVonAnderenProgrammenBewegtDieSeiteNicht() async throws {
+    let day = Date(timeIntervalSince1970: 0)
+    let entries = (0..<20).map {
+        Entry(
+            createdAt: day + Double($0), source: .codex, project: "p", summary: "Eintrag \($0)")
+    }
+    let diary = try await TestDiary(entries)
+    let window = hidden(DiaryHost(model: diary.model), width: 1040, height: 720)
+    let page = try #require(scrollViews(window).first)
+    page.contentView.scroll(to: CGPoint(x: 0, y: 300))
+    let height = try #require(page.documentView).frame.height
+
+    try diary.store.upsert(
+        Entry(createdAt: day + 30, source: .pi, project: "p", summary: "vom Agenten"))
+    await diary.model.refresh()
+    settle(window)
+    #expect(scrollViews(window).first === page)
+    #expect(try #require(page.documentView).frame.height > height)
+    #expect(page.contentView.bounds.minY == 300)
+}
+
+@MainActor @Test func fokusSpringtNachLoeschenUndNachladen() async throws {
+    let day = Date(timeIntervalSince1970: 0)
+    let entries = (0..<60).map {
+        Entry(
+            createdAt: day + Double($0), source: .codex, project: "p", summary: "Eintrag \($0)")
+    }
+    let diary = try await TestDiary(entries)
+    let model = diary.model
+    let window = hidden(DiaryHost(model: model), width: 1040, height: 720)
+    let page = try #require(scrollViews(window).first).contentView
+    /// Oberer Rand des Eintrags im sichtbaren Bereich.
+    func top(_ index: Int) -> CGFloat {
+        let rows = subviews(ScrollProbe.ProbeView.self, in: page)
+            .map { $0.convert($0.bounds, to: page) }.sorted { $0.minY < $1.minY }
+        // Vorn steht die Sonde der Seite selbst.
+        return rows[index + 1].minY - page.bounds.minY
+    }
+    let visible = 0..<page.bounds.height
+
+    model.showMore()
+    #expect(model.focusRequest == entries[50].id)
+    try await eventually {
+        settle(window)
+        return model.focusRequest == nil && visible.contains(top(50))
+    }
+    await model.delete(entries[0])
+    #expect(model.focusRequest == entries[1].id)
+    try await eventually {
+        settle(window)
+        return model.focusRequest == nil && visible.contains(top(0))
+    }
 }
 
 @MainActor @Test func pos1UndEndeReichenBisZumRand() {
@@ -130,13 +193,11 @@ private struct DiaryHost: View {
     #expect(clip.bounds.minY == -6, "kurze Seite bleibt oben")
 }
 
-@MainActor @Test func schreibmarkeHatDenAkzent() throws {
-    func editors(in view: NSView) -> [NSTextView] {
-        ((view as? NSTextView).map { [$0] } ?? []) + view.subviews.flatMap { editors(in: $0) }
-    }
+@MainActor @Test func schreibmarkeHatDenAkzent() async throws {
     let draft = EntryDraft(Entry(source: .manual, project: "", summary: ""), isNew: true)
-    let editor = EntryEditor(model: SampleData.model([]), draft: draft)
-    let found = editors(in: hidden(editor, width: 560, height: 480).contentView!)
+    let editor = EntryEditor(model: try await TestDiary().model, draft: draft, maxHeight: 480)
+    let found = subviews(
+        NSTextView.self, in: hidden(editor, width: 560, height: 480).contentView!)
     #expect(found.count == 2)
     // Je nach macOS weichen Farbraum und letzte Nachkommastelle ab, deshalb mit Toleranz.
     let accent = try #require(NSColor(Theme.accent).usingColorSpace(.sRGB))
@@ -175,18 +236,20 @@ private final class FlippedView: NSView {
     #expect(reveal(y: 100, height: 50) == 100 - space, "darüber: ganz sichtbar")
 }
 
-@MainActor @Test func langeFehlermeldungImFormularBrichtUm() {
+@MainActor @Test func formularBleibtMitLangerMeldungImFenster() async throws {
     Theme.registerFonts()
-    /// Kleinste Höhe, auf die ein Blatt das Formular zusammendrückt.
-    func height(_ failure: String) -> CGFloat {
+    let model = try await TestDiary().model
+    for length in [0, 5, 300, 3_000] {
         let draft = EntryDraft(Entry(source: .manual, project: "", summary: ""), isNew: true)
-        draft.failure = failure
-        let editor = EntryEditor(model: SampleData.model([]), draft: draft)
-        return NSHostingController(rootView: editor).sizeThatFits(in: .zero).height
+        let text = String(repeating: "Das Laufwerk antwortet nicht. ", count: 100)
+        if length > 0 { draft.failure = String(text.prefix(length)) }
+        for height: CGFloat in [480, 720] {
+            let editor = EntryEditor(model: model, draft: draft, maxHeight: height)
+            let size = NSHostingController(rootView: editor).sizeThatFits(
+                in: CGSize(width: 560, height: CGFloat.infinity))
+            #expect(size.height <= height, "\(length) Zeichen")
+            // Ohne Meldung passt alles ohne Blättern, sobald das Fenster hoch genug ist.
+            if height == 720 && length == 0 { #expect(size.height > 480) }
+        }
     }
-    let line = height("Voll.")
-    let example = height(SampleData.UnreadableFile().localizedDescription)
-    let long = height(String(repeating: "Das Laufwerk antwortet nicht. ", count: 10))
-    #expect(example > line)
-    #expect(long > example)
 }

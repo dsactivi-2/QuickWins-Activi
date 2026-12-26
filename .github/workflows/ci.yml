@@ -50,6 +50,28 @@ jobs:
         run: |
           swift test
           swift run quickwins --version
+      - name: App-Paket bauen und Start prüfen
+        run: python3 scripts/app_bauen.py --pruefen
+
+  codeql:
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write # Ergebnisse unter „Code scanning“ ablegen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: swift
+          build-mode: manual
+      - name: Bauen
+        run: swift build
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:swift
 
   projekt:
     runs-on: ubuntu-24.04
@@ -105,7 +127,7 @@ jobs:
   # Einzige Pflichtprüfung im Main-Schutz. Neue Jobs hier unter `needs` eintragen.
   ci-ok:
     if: always()
-    needs: [swift, macos, projekt, secrets, abhaengigkeiten, workflows]
+    needs: [swift, macos, codeql, projekt, secrets, abhaengigkeiten, workflows]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
