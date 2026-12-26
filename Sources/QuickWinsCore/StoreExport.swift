@@ -13,7 +13,7 @@ public enum ExportFormat: Sendable {
             case .json: try json(entries)
             case .markdown: Data(markdown(entries).utf8)
             }
-        try writeNew(data, to: url)
+        try writeNew(data, to: url.path)
     }
 
     /// Feldnamen wie in `Entry`. Zeiten in UTC mit Millisekunden. Ohne Sitzung fehlt `sessionID`.
@@ -28,7 +28,8 @@ public enum ExportFormat: Sendable {
         return try encoder.encode(entries)
     }
 
-    /// Ein Abschnitt je Tag in der Zeitzone des Rechners.
+    /// Ein Abschnitt je Tag in der Zeitzone des Rechners. Texte stehen als Zitat, damit Markdown
+    /// darin, etwa ein offener Codeblock oder eine Überschrift, am Ende des Eintrags aufhört.
     func markdown(_ entries: [Entry], timeZone: TimeZone = .current) -> String {
         let day = formatter("yyyy-MM-dd", timeZone)
         let time = formatter("HH:mm", timeZone)
@@ -38,11 +39,17 @@ public enum ExportFormat: Sendable {
             let entryDay = day.string(from: entry.createdAt)
             if entryDay != lastDay { text += "\n## \(entryDay)\n" }
             lastDay = entryDay
-            text += "\n### \(time.string(from: entry.createdAt)) \(entry.project)"
-            text += " (\(entry.source.rawValue))\n\n\(entry.summary)\n"
-            if !entry.openItems.isEmpty { text += "\n**Offen:**\n\n\(entry.openItems)\n" }
+            let project = entry.project.split(whereSeparator: \.isNewline).joined(separator: " ")
+            text += "\n### \(time.string(from: entry.createdAt)) \(project)"
+            text += " (\(entry.source.rawValue))\n\n\(quote(entry.summary))"
+            if !entry.openItems.isEmpty { text += "\n**Offen:**\n\n\(quote(entry.openItems))" }
         }
         return text
+    }
+
+    private func quote(_ text: String) -> String {
+        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { $0.isEmpty ? ">\n" : "> \($0)\n" }.joined()
     }
 
     private func formatter(_ format: String, _ timeZone: TimeZone) -> DateFormatter {

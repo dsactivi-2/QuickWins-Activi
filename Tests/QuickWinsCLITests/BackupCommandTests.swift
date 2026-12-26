@@ -14,13 +14,22 @@ private final class CommandLineRun {
     deinit { try? FileManager.default.removeItem(at: folder) }
 
     func callAsFunction(_ arguments: String...) throws -> (code: Int32, out: String, err: String) {
+        let out = folder.appending(path: "stdout.txt")
+        let err = folder.appending(path: "stderr.txt")
+        let process = try start(arguments, out: out, err: err)
+        process.waitUntilExit()
+        return (
+            process.terminationStatus, try String(contentsOf: out, encoding: .utf8),
+            try String(contentsOf: err, encoding: .utf8)
+        )
+    }
+
+    func start(_ arguments: [String], out: URL, err: URL) throws -> Process {
         #if os(macOS)
             let products = Bundle(for: CommandLineRun.self).bundleURL.deletingLastPathComponent()
         #else
             let products = Bundle.main.bundleURL
         #endif
-        let out = folder.appending(path: "stdout.txt")
-        let err = folder.appending(path: "stderr.txt")
         for file in [out, err] { try Data().write(to: file) }
         let process = Process()
         process.executableURL = products.appending(path: "quickwins")
@@ -30,11 +39,7 @@ private final class CommandLineRun {
         process.standardOutput = try FileHandle(forWritingTo: out)
         process.standardError = try FileHandle(forWritingTo: err)
         try process.run()
-        process.waitUntilExit()
-        return (
-            process.terminationStatus, try String(contentsOf: out, encoding: .utf8),
-            try String(contentsOf: err, encoding: .utf8)
-        )
+        return process
     }
 }
 
@@ -56,6 +61,92 @@ private final class CommandLineRun {
     #expect(result.code == 0)
     #expect(result.out.contains("tagebuch-vor-restore-"))
     #expect(try store.changes(since: 0) == expected)
+}
+
+/// Fehlte die Sperre zwischen Sichern und Ersetzen, stünden Einträge in keiner Datei mehr.
+@Test func wiederherstellenVerliertNichtsVonAnderenProgrammen() async throws {
+    let quickwins = try CommandLineRun()
+    let store = try Store(url: quickwins.diary)
+    // Größere Einträge verlängern das Sichern und damit die Zeit, in der ein Fehler auffällt.
+    for _ in 0..<200 {
+        try store.upsert(
+            Entry(source: .manual, project: "demo", summary: String(repeating: "Text ", count: 800))
+        )
+    }
+    try store.backup(to: quickwins.folder.appending(path: "s.sqlite"))
+    let diary = quickwins.diary
+    let writers = (0..<2).map { _ in Task.detached { try writeUntilCancelled(diary) } }
+    for _ in 0..<10 {
+        let result = try quickwins("restore", "s.sqlite")
+        #expect(result.code == 0, "\(result.err)")
+    }
+    for writer in writers { writer.cancel() }
+    var written: Set<String> = []
+    for writer in writers { written.formUnion(try await writer.value) }
+    #expect(!written.isEmpty)
+
+    let names = try FileManager.default.contentsOfDirectory(atPath: quickwins.folder.path)
+        .filter { $0.hasPrefix("tagebuch") }
+    #expect(names.count == 11)
+    for name in names {
+        let copy = try Store(url: quickwins.folder.appending(path: name))
+        written.subtract(try copy.list().map(\.summary))
+    }
+    #expect(written.isEmpty, "\(written.count) Einträge verloren")
+}
+
+/// Synchron, damit das Ende der Aufgabe keinen laufenden Schreibvorgang trifft.
+private func writeUntilCancelled(_ diary: URL) throws -> [String] {
+    let store = try Store(url: diary)
+    var written: [String] = []
+    while !Task.isCancelled {
+        let text = UUID().uuidString
+        try store.upsert(Entry(source: .manual, project: "demo", summary: text))
+        written.append(text)
+        // Ohne Pause kommt restore bei zwei Schreibern kaum an die Reihe.
+        Thread.sleep(forTimeInterval: 0.002)
+    }
+    return written
+}
+
+@Test func abgebrochenesWiederherstellenLaesstKeineHalbeKopieLiegen() throws {
+    let quickwins = try CommandLineRun()
+    let folder = quickwins.folder
+    let store = try Store(url: quickwins.diary)
+    for _ in 0..<500 {
+        try store.upsert(
+            Entry(
+                source: .manual, project: "demo", summary: String(repeating: "Text ", count: 2_000))
+        )
+    }
+    let expected = try store.changes(since: 0)
+    try store.backup(to: folder.appending(path: "s.sqlite"))
+
+    let process = try quickwins.start(
+        ["restore", "s.sqlite"], out: folder.appending(path: "o"), err: folder.appending(path: "e"))
+    var copy: String?
+    while copy == nil, process.isRunning {
+        copy = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            .first { $0.contains("-vor-restore-") }
+    }
+    kill(process.processIdentifier, SIGKILL)
+    process.waitUntilExit()
+
+    // Sobald es den endgültigen Namen gibt, ist die Kopie vollständig und trägt ihre Prüfsumme.
+    let other = folder.appending(path: "anders.sqlite")
+    let restored = try Store.restore(
+        from: folder.appending(path: try #require(copy)), to: other)
+    #expect(restored.hasChecksum)
+    #expect(try Store(url: other).changes(since: 0) == expected)
+    #expect(try Store(url: quickwins.diary).changes(since: 0) == expected)
+}
+
+@Test func ohnePruefsummeWarntDasProgramm() throws {
+    let quickwins = try CommandLineRun()
+    try Store(url: quickwins.folder.appending(path: "s.sqlite")).upsert(
+        Entry(source: .manual, project: "demo", summary: "von Hand kopiert"))
+    let result = try quickwins("restore", "s.sqlite")
+    #expect(result.code == 0 && result.err.contains("nicht erkennbar"))
 }
 
 @Test func fehlerStehenAufStderrMitCodeUngleichNull() throws {

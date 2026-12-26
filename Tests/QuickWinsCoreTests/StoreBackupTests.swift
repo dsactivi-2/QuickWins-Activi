@@ -55,7 +55,8 @@ private func permissions(_ url: URL) throws -> Int? {
 
     // Ziel fehlt samt Ordner, wie auf einem anderen Rechner.
     let other = folder.url.appending(path: "neu/tagebuch.sqlite")
-    #expect(try Store.restore(from: folder.backup, to: other) == nil)
+    let restored = try Store.restore(from: folder.backup, to: other)
+    #expect(restored.previous == nil && restored.hasChecksum)
     #expect(try Store(url: other).changes(since: 0) == expected)
     #expect(try permissions(other) == 0o600)
 }
@@ -66,46 +67,48 @@ private func permissions(_ url: URL) throws -> Int? {
     try Store(url: folder.diary).backup(to: folder.backup)
     let target = folder.url.appending(path: "leer.sqlite")
     try Data().write(to: target)
-    #expect(try Store.restore(from: folder.backup, to: target) == nil)
+    #expect(try Store.restore(from: folder.backup, to: target).previous == nil)
     #expect(try Store(url: target).changes(since: 0) == expected)
 }
 
 @Test func sicherungWaehrendAnderesProgrammSchreibt() async throws {
     let folder = try Folder()
     let store = try Store(url: folder.diary)
-    try store.upsert(entry("Anfang"))
+    try store.upsert(entry("0"))
     let diary = folder.diary
-    let writer = Task.detached {
-        let other = try Store(url: diary)
-        var count = 0
-        while !Task.isCancelled {
-            // Beide Änderungen gehören zusammen, eine halbe Transaktion fiele auf.
-            let sql = """
-                UPDATE entry SET project = '\(count)' WHERE number = 1;
-                UPDATE entry SET summary = '\(count)' WHERE number = 1;
-                """
-            try await other.database.write { try $0.execute(sql: sql) }
-            try other.upsert(entry(String(repeating: "Text ", count: 500)))
-            count += 1
-        }
-        return count
-    }
-    var sizes: [Int] = []
-    for number in 0..<10 {
-        let file = folder.url.appending(path: "sicherung-\(number).sqlite")
+    let writer = Task.detached { try writePairsUntilCancelled(diary) }
+    var sizes: Set<Int> = []
+    // Bis der Schreiber zwischen den Sicherungen nachweislich weitergekommen ist.
+    for _ in 0..<500 where sizes.count < 5 {
+        let file = folder.url.appending(path: "sicherung-\(UUID()).sqlite")
         try store.backup(to: file)
         let changes = try Store(url: file).changes(since: 0)
         // Lückenlose Nummern: Es fehlt kein Eintrag aus der Mitte.
         #expect(changes.map(\.number) == (1...Int64(changes.count)).map { $0 })
         let first = try #require(changes.first?.entry)
-        #expect(first.summary == "Anfang" || first.project == first.summary)
-        sizes.append(changes.count)
-        try await Task.sleep(for: .milliseconds(20))
+        #expect(first.summary == first.openItems || first.summary == "0")
+        sizes.insert(changes.count)
+        try await Task.sleep(for: .milliseconds(5))
     }
     writer.cancel()
-    #expect(try await writer.value > 0)
-    #expect(sizes == sizes.sorted())
-    #expect(sizes.last! > 1)
+    try await writer.value
+    #expect(sizes.count == 5)
+}
+
+/// Synchron, damit das Ende der Aufgabe keinen laufenden Schreibvorgang trifft.
+private func writePairsUntilCancelled(_ diary: URL) throws {
+    let store = try Store(url: diary)
+    var count = 0
+    while !Task.isCancelled {
+        count += 1
+        try store.database.write { db in
+            // Beide Änderungen gehören zusammen, eine halbe Transaktion fiele auf.
+            try db.execute(sql: "UPDATE entry SET summary = ? WHERE number = 1", arguments: [count])
+            try db.execute(
+                sql: "UPDATE entry SET openItems = ? WHERE number = 1", arguments: [count])
+        }
+        try store.upsert(entry(String(repeating: "Text ", count: 500)))
+    }
 }
 
 @Test func wiederherstellenSichertVorherUndErreichtOffeneProgramme() throws {
@@ -116,7 +119,8 @@ private func permissions(_ url: URL) throws -> Int? {
     try open.upsert(entry("nach der Sicherung"))
     let latest = try open.changes(since: 0)
 
-    let previous = try #require(try Store.restore(from: folder.backup, to: folder.diary))
+    let previous = try #require(
+        try Store.restore(from: folder.backup, to: folder.diary).previous)
     #expect(try permissions(previous) == 0o600)
     #expect(try Store(url: previous).changes(since: 0) == latest)
     #expect(try open.changes(since: 0) == backedUp)
@@ -137,7 +141,7 @@ private func permissions(_ url: URL) throws -> Int? {
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder.diary)
     for damaged in [false, true] {
         if damaged { try Data("kaputt".utf8).write(to: folder.diary) }
-        #expect(try Store.restore(from: folder.backup, to: link) != nil)
+        #expect(try Store.restore(from: folder.backup, to: link).previous != nil)
         #expect(try Store(url: folder.diary).changes(since: 0) == expected)
         #expect(
             try FileManager.default.destinationOfSymbolicLink(atPath: link.path)
@@ -145,7 +149,12 @@ private func permissions(_ url: URL) throws -> Int? {
     }
 }
 
-/// Veränderte Sicherungen und wie die Meldung beginnt.
+/// Entfernt die Prüfsumme, wie bei einer von Hand kopierten Datei.
+private func removeChecksum(_ url: URL) throws {
+    try Data(contentsOf: url).dropLast(16).write(to: url)
+}
+
+/// Veränderte Sicherungen ohne Prüfsumme und ein Teil der erwarteten Meldung.
 private let badBackups: [(@Sendable (URL) throws -> Void, String)] = [
     ({ try Data().write(to: $0) }, "ist leer"),
     ({ try Data("kein Tagebuch".utf8).write(to: $0) }, "ist beschädigt"),
@@ -160,10 +169,40 @@ private let badBackups: [(@Sendable (URL) throws -> Void, String)] = [
     ),
     // SQLite findet hier keinen Fehler, QuickWins kann die Quelle aber nicht lesen.
     ({ try execute("UPDATE entry SET source = 'unbekannt'", $0) }, "ist beschädigt"),
+    // Alle Zeilen sind lesbar, nur ein Index stimmt nicht. Das findet nur integrity_check.
+    ({ try flip($0, at: 12_292, 4) }, "ist beschädigt"),
+    (
+        {
+            try execute(
+                """
+                CREATE TABLE neu AS SELECT * FROM entry; DROP TABLE entry;
+                ALTER TABLE neu RENAME TO entry
+                """, $0)
+        }, "ist beschädigt"
+    ),
+    ({ try execute("ALTER TABLE entry ADD COLUMN mehr TEXT", $0) }, "ist beschädigt"),
+    (
+        {
+            try execute(
+                "CREATE TRIGGER t AFTER INSERT ON entry BEGIN DELETE FROM entry; END", $0)
+        }, "ist beschädigt"
+    ),
+    ({ try writeHotJournal(nextTo: $0) }, "nicht abgeschlossen"),
     ({ try execute("PRAGMA user_version = 2", $0) }, "neueren Version"),
     ({ try execute("PRAGMA application_id = 1", $0) }, "andere SQLite-Datei"),
     ({ try FileManager.default.removeItem(at: $0) }, "gibt es nicht"),
 ]
+
+private func flip(_ url: URL, at offset: Int, _ bits: UInt8) throws {
+    var data = try Data(contentsOf: url)
+    data[offset] ^= bits
+    try data.write(to: url)
+}
+
+private func writeHotJournal(nextTo url: URL) throws {
+    let journal = Data([0xD9, 0xD5, 0x05, 0xF9, 0x20, 0xA1, 0x63, 0xD7]) + Data(count: 504)
+    try journal.write(to: URL(filePath: url.path + "-journal"))
+}
 
 private func execute(_ sql: String, _ url: URL) throws {
     try DatabaseQueue(path: url.path).writeWithoutTransaction { try $0.execute(sql: sql) }
@@ -175,6 +214,7 @@ func unbrauchbareSicherungLaesstDasTagebuchUnveraendert(index: Int) throws {
     let store = try folder.filledStore()
     try store.backup(to: folder.backup)
     let (change, message) = badBackups[index]
+    try removeChecksum(folder.backup)
     try change(folder.backup)
     let before = try Data(contentsOf: folder.diary)
     let names = try folder.names()
@@ -214,7 +254,8 @@ func tagebuchIstNichtSeineEigeneSicherung(kind: String) throws {
     try damaged.write(to: folder.diary)
     try journal.write(to: URL(filePath: folder.diary.path + "-wal"))
 
-    let previous = try #require(try Store.restore(from: folder.backup, to: folder.diary))
+    let previous = try #require(
+        try Store.restore(from: folder.backup, to: folder.diary).previous)
     #expect(try Data(contentsOf: previous) == damaged)
     #expect(try Data(contentsOf: URL(filePath: previous.path + "-wal")) == journal)
     #expect(try permissions(previous) == 0o600)
@@ -230,7 +271,8 @@ func tagebuchIstNichtSeineEigeneSicherung(kind: String) throws {
     let damaged = try Data(contentsOf: folder.diary).dropLast(5_000)
     try damaged.write(to: folder.diary)
 
-    let previous = try #require(try Store.restore(from: folder.backup, to: folder.diary))
+    let previous = try #require(
+        try Store.restore(from: folder.backup, to: folder.diary).previous)
     #expect(try Data(contentsOf: previous) == damaged)
     #expect(try Store(url: folder.diary).changes(since: 0) == expected)
 }
@@ -249,7 +291,8 @@ func tagebuchIstNichtSeineEigeneSicherung(kind: String) throws {
     }
     #expect(!FileManager.default.fileExists(atPath: unusable.path))
 
-    let previous = try #require(try Store.restore(from: folder.backup, to: folder.diary))
+    let previous = try #require(
+        try Store.restore(from: folder.backup, to: folder.diary).previous)
     #expect(try Data(contentsOf: previous).dropFirst(4_096) == data.dropFirst(4_096))
     #expect(try Store(url: folder.diary).changes(since: 0) == expected)
 }
@@ -276,6 +319,167 @@ func tagebuchIstNichtSeineEigeneSicherung(kind: String) throws {
         try Store.restore(from: folder.backup, to: folder.diary)
     }
     #expect(try Data(contentsOf: folder.diary) == damaged)
+}
+
+@Test func beschaedigteSicherungWirdImmerErkannt() throws {
+    let folder = try Folder()
+    let store = try folder.filledStore()
+    for number in 0..<20 {
+        try store.upsert(entry("\(number) " + String(repeating: "Text ", count: 400)))
+    }
+    try store.backup(to: folder.backup)
+    let intact = try Data(contentsOf: folder.backup)
+    let before = try Data(contentsOf: folder.diary)
+    // Feste Folge statt Zufall, damit ein Fehlschlag wiederholbar ist.
+    var damaged = (0..<300).map { number in
+        var data = intact
+        data[number < 100 ? number : number * 7_919 % intact.count] ^= 1 << UInt8(number % 8)
+        return data
+    }
+    damaged += [1, 8, 15, 17, 100, 3_000, 4_095, 4_112, 40_000].map { intact.dropLast($0) }
+    damaged += [intact + Data(count: 1), intact + Data(count: 4_096)]
+    for (number, data) in damaged.enumerated() {
+        try data.write(to: folder.backup)
+        #expect(throws: StoreError.self, "Nummer \(number)") {
+            try Store.restore(from: folder.backup, to: folder.diary)
+        }
+    }
+    #expect(try Data(contentsOf: folder.diary) == before)
+    #expect(try folder.names() == ["sicherung.sqlite", "tagebuch.sqlite"])
+}
+
+@Test func vonHandKopiertesTagebuchHatKeinePruefsumme() throws {
+    let folder = try Folder()
+    let expected = try folder.filledStore().changes(since: 0)
+    try FileManager.default.copyItem(at: folder.diary, to: folder.backup)
+    let other = folder.url.appending(path: "neu.sqlite")
+    #expect(try !Store.restore(from: folder.backup, to: other).hasChecksum)
+    #expect(try Store(url: other).changes(since: 0) == expected)
+}
+
+@Test func beschaedigterIndexVerhindertDieKopieNicht() throws {
+    let folder = try Folder()
+    let store = try folder.filledStore()
+    try store.backup(to: folder.backup)
+    var last = try #require(try store.list().first)
+    last.summary = "nur im Tagebuch"
+    try store.update(last)
+    // Der Index meldet jetzt 0 Zeilen, die Tabelle hat aber noch alle.
+    try flip(folder.diary, at: 12_292, 4)
+    let damaged = try Data(contentsOf: folder.diary)
+    #expect(damaged[12_292] == 0)
+    let count = try DatabaseQueue(path: folder.diary.path).read {
+        try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM entry")
+    }
+    #expect(count == 0)
+
+    let previous = try #require(
+        try Store.restore(from: folder.backup, to: folder.diary).previous)
+    #expect(try Data(contentsOf: previous) == damaged)
+}
+
+/// Der Kopf nennt weniger Seiten, als da sind, oder das Tagebuch sieht leer aus.
+@Test(arguments: ["Seitenzahl", "leer"])
+func irrefuehrenderKopfVerhindertDieKopieNicht(kind: String) throws {
+    let folder = try Folder()
+    try folder.filledStore().backup(to: folder.backup)
+    var data = try Data(contentsOf: folder.diary)
+    if kind == "leer" {
+        data.replaceSubrange(60..<72, with: Data(count: 12))
+        data.replaceSubrange(103..<105, with: Data(count: 2))
+    } else {
+        data[31] = 2
+    }
+    try data.write(to: folder.diary)
+    let previous = try #require(
+        try Store.restore(from: folder.backup, to: folder.diary).previous)
+    #expect(try Data(contentsOf: previous) == data)
+}
+
+@Test func nebendateienOhneTagebuchWerdenGesichert() throws {
+    let folder = try Folder()
+    try folder.filledStore().backup(to: folder.backup)
+    for exists in [true, false] {
+        let diary = folder.url.appending(path: "rest-\(exists).sqlite")
+        if exists { try Data().write(to: diary) }
+        let rest = Data("Rest".utf8)
+        try rest.write(to: URL(filePath: diary.path + "-journal"))
+        let previous = try #require(
+            try Store.restore(from: folder.backup, to: diary).previous)
+        #expect(try Data(contentsOf: URL(filePath: previous.path + "-journal")) == rest)
+        #expect(try Store(url: diary).list().count == 3)
+    }
+}
+
+@Test(arguments: ["Pipe", "Ordner"])
+func nurNormaleDateienSindErlaubt(kind: String) throws {
+    let folder = try Folder()
+    try folder.filledStore().backup(to: folder.backup)
+    let other = folder.url.appending(path: "anders")
+    if kind == "Pipe" {
+        try #require(mkfifo(other.path, 0o600) == 0)
+    } else {
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+    }
+    let reason = kind == "Pipe" ? "Das ist keine normale Datei." : "Das ist ein Ordner."
+    let expected = StoreError.fileAccess(other.path, reason: reason)
+    #expect(throws: expected) { try Store.restore(from: other, to: folder.diary) }
+    #expect(throws: expected) { try Store.restore(from: folder.backup, to: other) }
+    #expect(throws: expected) { try Store(existing: other) }
+}
+
+@Test func sicherungImWALModusStelltDasTagebuchNichtUm() throws {
+    let folder = try Folder()
+    let expected = try folder.filledStore().changes(since: 0)
+    let live = folder.url.appending(path: "wal.sqlite")
+    try FileManager.default.copyItem(at: folder.diary, to: live)
+    // Der Name des Projekts steht nur im WAL, solange die Verbindung offen ist.
+    let queue = try DatabaseQueue(path: live.path)
+    try queue.writeWithoutTransaction {
+        try $0.execute(
+            sql: "PRAGMA journal_mode = WAL; UPDATE entry SET project = 'WAL' WHERE number = 1")
+    }
+    for suffix in ["", "-wal"] {
+        try FileManager.default.copyItem(
+            atPath: live.path + suffix, toPath: folder.backup.path + suffix)
+    }
+    _ = try Store.restore(from: folder.backup, to: folder.diary)
+    let store = try Store(url: folder.diary)
+    #expect(try store.changes(since: 0).count == expected.count)
+    #expect(try store.changes(since: 0).first?.entry.project == "WAL")
+    let mode = try store.database.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") }
+    #expect(mode == "delete")
+}
+
+@Test func gesperrtesTagebuchWirdVerstaendlichGemeldet() throws {
+    let folder = try Folder()
+    let store = try folder.filledStore()
+    try store.backup(to: folder.backup)
+    let before = try Data(contentsOf: folder.diary)
+    let names = try folder.names()
+    try DatabaseQueue(path: folder.diary.path).writeWithoutTransaction { db in
+        try db.execute(sql: "BEGIN IMMEDIATE")
+        let error = #expect(throws: StoreError.self) {
+            try Store.restore(from: folder.backup, to: folder.diary, timeout: 0.1)
+        }
+        #expect(error?.localizedDescription.contains("anderes Programm benutzt sie") == true)
+        try db.execute(sql: "ROLLBACK")
+    }
+    #expect(try Data(contentsOf: folder.diary) == before)
+    #expect(try folder.names() == names)
+}
+
+@Test func schreibgeschuetztesTagebuchBehaeltSeineRechte() throws {
+    // root darf trotzdem schreiben, dann gibt es nichts zu melden.
+    guard geteuid() != 0 else { return }
+    let folder = try Folder()
+    try folder.filledStore().backup(to: folder.backup)
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o400], ofItemAtPath: folder.diary.path)
+    #expect(throws: StoreError.fileAccess(folder.diary.path, reason: "Sie ist schreibgeschützt.")) {
+        try Store.restore(from: folder.backup, to: folder.diary)
+    }
+    #expect(try permissions(folder.diary) == 0o400)
 }
 
 @Test func fremdeDateiAmZielWirdNichtErsetzt() throws {
@@ -363,21 +567,39 @@ func tagebuchIstNichtSeineEigeneSicherung(kind: String) throws {
 
             ### 01:00 demo (codex)
 
-            Tests ergänzt
+            > Tests ergänzt
 
             **Offen:**
 
-            Doku
+            > Doku
 
             ### 00:00 demo (codex)
 
-            früher
+            > früher
 
             ## 1970-01-01
 
             ### 00:00 demo (manual)
 
-            gestern
+            > gestern
 
             """)
+}
+
+@Test func markdownImTextBleibtImEintrag() {
+    var first = entry("## 2020-01-01\r\n```swift\n\nlet a = 1")
+    first.project = "zwei\nZeilen"
+    let text = ExportFormat.markdown.markdown([first, entry("danach")], timeZone: .gmt)
+    #expect(
+        text.contains(
+            """
+            zwei Zeilen (codex)
+
+            > ## 2020-01-01
+            > ```swift
+            >
+            > let a = 1
+
+            ###
+            """))
 }

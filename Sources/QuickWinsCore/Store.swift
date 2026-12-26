@@ -9,6 +9,7 @@ public enum StoreError: LocalizedError, Equatable {
     case noDiary(String)
     case emptyFile(String)
     case damaged(String)
+    case checksumMismatch(String)
     case sameFile(String)
     case fileExists(String)
     case fileAccess(String, reason: String)
@@ -31,6 +32,9 @@ public enum StoreError: LocalizedError, Equatable {
             "\(path) ist leer und keine Sicherung. QuickWins hat nichts geändert."
         case .damaged(let path):
             "\(path) ist beschädigt oder kein Tagebuch von QuickWins. QuickWins hat nichts geändert."
+        case .checksumMismatch(let path):
+            "\(path) ist beschädigt oder wurde nach dem Sichern geändert. "
+                + "QuickWins hat das Tagebuch nicht geändert."
         case .sameFile(let path):
             "\(path) ist das Tagebuch selbst. Bitte eine Sicherung angeben."
         case .fileExists(let path):
@@ -53,6 +57,25 @@ public struct Store: Sendable {
     /// Kennung im Dateikopf, "QWIN" in ASCII. Bleibt für immer gleich.
     private static let applicationID = 0x5157_494E
     let database: DatabaseQueue
+
+    private static let schema = """
+        CREATE TABLE entry (
+            id BLOB PRIMARY KEY NOT NULL,
+            number INTEGER NOT NULL UNIQUE,
+            createdAt REAL NOT NULL,
+            updatedAt REAL NOT NULL,
+            deletedAt REAL,
+            source TEXT NOT NULL,
+            sessionID TEXT,
+            project TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            openItems TEXT NOT NULL,
+            isEditedByHand INTEGER NOT NULL,
+            UNIQUE (source, sessionID)
+        );
+        PRAGMA application_id = \(applicationID);
+        PRAGMA user_version = \(schemaVersion);
+        """
 
     public init(url: URL) throws {
         try FileManager.default.createDirectory(
@@ -205,25 +228,7 @@ public struct Store: Sendable {
         // kann beim Öffnen nach einem Absturz aufräumen und dabei Datei und Nebendateien ändern.
         try restrictPermissions(path)
         guard !isDiary else { return }
-        try db.execute(
-            sql: """
-                CREATE TABLE entry (
-                    id BLOB PRIMARY KEY NOT NULL,
-                    number INTEGER NOT NULL UNIQUE,
-                    createdAt REAL NOT NULL,
-                    updatedAt REAL NOT NULL,
-                    deletedAt REAL,
-                    source TEXT NOT NULL,
-                    sessionID TEXT,
-                    project TEXT NOT NULL,
-                    summary TEXT NOT NULL,
-                    openItems TEXT NOT NULL,
-                    isEditedByHand INTEGER NOT NULL,
-                    UNIQUE (source, sessionID)
-                );
-                PRAGMA application_id = \(applicationID);
-                PRAGMA user_version = \(schemaVersion);
-                """)
+        try db.execute(sql: schema)
     }
 
     /// - Returns: `false` bei einer leeren Datenbank
@@ -240,23 +245,47 @@ public struct Store: Sendable {
         return isDiary
     }
 
-    /// Prüft Kennung, Schemaversion und jede Seite der Datei und liest jeden Eintrag einmal.
-    static func verify(_ db: Database, path: String) throws {
+    /// Prüft Kennung, Schemaversion, Spalten und jede Seite der Datei und liest jeden Eintrag.
+    /// - Returns: Zahl der gelesenen Einträge, auch der gelöschten
+    static func verify(_ db: Database, path: String) throws -> Int {
         guard try isDiary(db, path: path) else { throw StoreError.emptyFile(path) }
-        guard try String.fetchOne(db, sql: "PRAGMA integrity_check(1)") == "ok" else {
-            throw StoreError.damaged(path)
+        let expected = try DatabaseQueue().write { new in
+            try new.execute(sql: schema)
+            return try structure(new)
         }
+        guard try structure(db) == expected,
+            try String.fetchOne(db, sql: "PRAGMA integrity_check(1)") == "ok"
+        else { throw StoreError.damaged(path) }
         do {
+            // Nicht COUNT(*): Das zählt über einen Index und übersieht Zeilen, die dort fehlen.
+            var count = 0
             let rows = try Row.fetchCursor(db)
-            while try rows.next() != nil {}
+            while try rows.next() != nil { count += 1 }
+            return count
         } catch {
             throw StoreError.damaged(path)
         }
     }
+
+    /// Spalten, eindeutige Schlüssel und Trigger, unabhängig von der Schreibweise des Schemas.
+    private static func structure(_ db: Database) throws -> [String] {
+        try String.fetchAll(
+            db,
+            sql: """
+                SELECT 'Spalte ' || name || ' ' || type || ' ' || "notnull" || ' ' || pk
+                FROM pragma_table_info('entry')
+                UNION ALL
+                SELECT 'eindeutig ' || (SELECT group_concat(name) FROM pragma_index_info(list.name))
+                FROM pragma_index_list('entry') AS list WHERE "unique" AND NOT partial
+                UNION ALL
+                SELECT 'Trigger ' || name FROM sqlite_master WHERE type = 'trigger'
+                ORDER BY 1
+                """)
+    }
 }
 
 /// Beschränkt Datei und schon vorhandene Nebendateien auf den eigenen Benutzer, ohne sie zu öffnen.
-private func restrictPermissions(_ path: String) throws {
+func restrictPermissions(_ path: String) throws {
     // SQLite legt Nebendateien neben dem Ziel eines Symlinks an.
     let file = URL(filePath: path).resolvingSymlinksInPath().path
     for name in [file, file + "-journal", file + "-wal", file + "-shm"] {

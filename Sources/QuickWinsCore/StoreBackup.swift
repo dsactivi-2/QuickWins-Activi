@@ -2,197 +2,295 @@ import Foundation
 import GRDB
 
 extension Store {
+    public struct Restored: Sendable {
+        /// Kopie des bisherigen Tagebuchs, `nil`, wenn es dort noch keine Einträge gab.
+        public var previous: URL?
+        /// `false` bei einer von Hand kopierten Datei: Schäden im Text sind dann nicht erkennbar.
+        public var hasChecksum: Bool
+    }
+
+    /// Nebendateien von SQLite, die Hauptdatei zuletzt.
+    private static let suffixes = ["-shm", "-wal", "-journal", ""]
+
     /// Öffnet ein vorhandenes Tagebuch, ohne ein neues anzulegen.
     public init(existing url: URL) throws {
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            throw StoreError.noDiary(url.path)
-        }
+        guard try regularFile(url.path) != nil else { throw StoreError.noDiary(url.path) }
+        try Self.requireWritable(url.path)
         self = try explainingErrors(url.path) { try Store(url: url) }
     }
 
-    /// Schreibt eine geprüfte Kopie in eine neue Datei. Andere Programme dürfen dabei weiterarbeiten.
+    /// Schreibt eine geprüfte Kopie mit Prüfsumme in eine neue Datei. Andere Programme dürfen
+    /// dabei weiterarbeiten.
     public func backup(to url: URL) throws {
-        try explainingErrors(database.path) {
-            try database.read { try Self.copy($0, to: url) }
-            do {
-                try DatabaseQueue(path: url.path).read { try Self.verify($0, path: database.path) }
-            } catch {
-                // Eine beschädigte Kopie soll niemand für eine Sicherung halten.
-                try? FileManager.default.removeItem(at: url)
-                throw error
+        try database.read { try Self.copy($0, from: database.path, to: url.path) }
+        do {
+            // Eine beschädigte Kopie soll niemand für eine Sicherung halten.
+            _ = try explainingErrors(database.path) {
+                try DatabaseQueue(path: url.path).read {
+                    try Self.verify($0, path: database.path)
+                }
             }
+            try BackupFile.addChecksum(to: url.path)
+        } catch {
+            unlink(url.path)
+            throw error
         }
     }
 
     /// Ersetzt das Tagebuch durch die Sicherung. Vorher wird die Sicherung geprüft und das
     /// vorhandene Tagebuch daneben gesichert. Scheitert ein Schritt, bleibt das Tagebuch erhalten.
-    /// - Returns: Kopie des bisherigen Tagebuchs, `nil`, wenn es dort noch keine Einträge gab
-    public static func restore(from backup: URL, to diary: URL) throws -> URL? {
-        guard let backupID = try fileID(backup) else {
+    ///
+    /// Andere Programme dürfen das Tagebuch offen haben. Im eigenen Prozess darf gerade keine
+    /// Verbindung darauf zugreifen: Hier wird die Datei auch ohne SQLite geöffnet, und ihr
+    /// Schließen löst dessen Sperren im ganzen Prozess.
+    /// - Parameter timeout: so viele Sekunden wartet es auf andere Programme
+    public static func restore(
+        from backup: URL, to diary: URL, timeout: TimeInterval = 30
+    ) throws -> Restored {
+        guard let source = try regularFile(backup.path) else {
             throw StoreError.fileAccess(backup.path, reason: "Die Datei gibt es nicht.")
         }
-        guard try backupID != fileID(diary) else { throw StoreError.sameFile(backup.path) }
-
-        return try explainingErrors(backup.path) {
-            var configuration = Configuration()
-            configuration.readonly = true
-            configuration.busyMode = .timeout(30)
-            // Eine Lesetransaktion für alles: Was geprüft wurde, wird auch übernommen.
-            return try DatabaseQueue(path: backup.path, configuration: configuration).read { db in
-                try verify(db, path: backup.path)
-                return try explainingErrors(diary.path) { try replace(diary, with: db) }
-            }
-        }
-    }
-
-    private static func replace(_ diary: URL, with backup: Database) throws -> URL? {
         // Ein Symlink bleibt stehen, ersetzt wird sein Ziel.
         let file = diary.resolvingSymlinksInPath()
+        for suffix in suffixes { _ = try regularFile(file.path + suffix) }
+        if let target = try regularFile(file.path) {
+            // Erkennt auch Symlinks und Hardlinks.
+            guard target.st_dev != source.st_dev || target.st_ino != source.st_ino else {
+                throw StoreError.sameFile(backup.path)
+            }
+            try requireWritable(file.path)
+        }
+        let content = try BackupFile(reading: backup)
+
+        // Alles Weitere arbeitet mit einer eigenen Kopie der geprüften Bytes im selben Ordner.
+        let folder = file.deletingLastPathComponent().path
+        do {
+            try FileManager.default.createDirectory(
+                atPath: folder, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw StoreError.fileAccess(folder, reason: "Der Ordner lässt sich nicht anlegen.")
+        }
+        let staged = temporaryPath(in: folder)
+        defer { removeAll(staged) }
+        try explainingErrors(folder) {
+            try writeNew(content.database, to: staged)
+            if let wal = content.wal { try writeNew(wal, to: staged + "-wal") }
+        }
+        let new = try explainingErrors(folder, damaged: backup.path) {
+            let new = try DatabaseQueue(path: staged)
+            try new.writeWithoutTransaction { db in
+                // Aus einer Sicherung im WAL-Modus soll kein Tagebuch im WAL-Modus werden.
+                try db.execute(sql: "PRAGMA journal_mode = DELETE")
+                _ = try verify(db, path: backup.path)
+            }
+            return new
+        }
+        let previous = try explainingErrors(file.path) {
+            try replace(file, diary: diary, with: new, timeout: timeout)
+        }
+        return Restored(previous: previous, hasChecksum: content.hasChecksum)
+    }
+
+    private static func replace(
+        _ file: URL, diary: URL, with new: DatabaseQueue, timeout: TimeInterval
+    ) throws -> URL? {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd-HHmmss-SSS"
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
         let name = file.deletingPathExtension().lastPathComponent
         let previous = file.deletingLastPathComponent().appending(
-            path: "\(name)-vor-restore-\(formatter.string(from: Date())).sqlite")
+            path: "\(name)-vor-restore-\(formatter.string(from: Date()))"
+                + "-\(UUID().uuidString.prefix(8)).sqlite")
 
-        let store: Store
         do {
-            // Ohne gültigen Dateikopf gar nicht erst öffnen: SQLite könnte dabei Nebendateien
-            // löschen, bevor sie gesichert sind.
-            guard try hasUsableHeader(file) else { throw DatabaseError(resultCode: .SQLITE_NOTADB) }
-            store = try Store(url: diary)
+            switch try contentState(file.path) {
+            case .database: break
+            // Ein Symlink ohne Ziel fällt hier auf.
+            case .none: _ = try Store(url: diary)
+            // Gar nicht erst öffnen: SQLite könnte dabei Nebendateien löschen, bevor sie
+            // gesichert sind.
+            case .unusable: throw DatabaseError(resultCode: .SQLITE_NOTADB)
+            }
+            var configuration = Configuration()
+            configuration.busyMode = .timeout(timeout)
+            // Nicht über `Store`: In einer beschädigten Datei, die leer aussieht, legte er Neues an.
+            let current = try DatabaseQueue(path: file.path, configuration: configuration)
+            try current.writeWithoutTransaction { db in
+                // Hält die Sperre bis zum Schließen. Sonst ginge verloren, was ein anderes Programm
+                // zwischen dem Sichern und dem Ersetzen schreibt.
+                // Der Modus erst mit der Sperre: Sonst behielte SQLite beim Warten die Lesesperre
+                // und blockierte den, auf den es wartet. Bei WAL greift er erst beim zweiten BEGIN.
+                try db.execute(
+                    sql: """
+                        BEGIN EXCLUSIVE; PRAGMA locking_mode = EXCLUSIVE; COMMIT;
+                        BEGIN EXCLUSIVE; COMMIT
+                        """)
+            }
+            return try overwrite(current, file.path, with: new, previous: previous)
         } catch let error as DatabaseError where error.isDamage {
-            try replaceDamaged(file, with: backup, previous: previous)
+            // SQLite kann das Tagebuch nicht öffnen, also auch nicht überschreiben.
+            let copies = try copyBytes(file.path, to: previous.path)
+            try withExtendedLifetime(copies) {
+                try new.close()
+                // Erst die alten Nebendateien weg, sonst spielt SQLite sie in die neue Datei ein.
+                for suffix in suffixes.dropLast() {
+                    guard unlink(file.path + suffix) == 0 || errno == ENOENT else {
+                        throw posixError(file.path + suffix)
+                    }
+                }
+                guard rename(new.path, file.path) == 0 else { throw posixError(file.path) }
+                try syncFolder(file.deletingLastPathComponent().path)
+            }
             return previous
         }
-        return try store.database.writeWithoutTransaction { db in
-            // Hält die Sperre bis zum Schließen. Sonst ginge verloren, was ein anderes Programm
-            // zwischen dem Sichern und dem Ersetzen schreibt.
-            try db.execute(sql: "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT")
-            let isEmpty = (try? Int.fetchOne(db, sql: "SELECT COUNT(*) FROM entry")) == 0
-            if !isEmpty { try copy(db, to: previous) }
-            // Schreibt in die vorhandene Datei, in einer Transaktion: Nach einem Abbruch stellt
-            // SQLite den alten Stand her, und offene Programme sehen den neuen.
-            try backup.backup(to: db)
-            return isEmpty ? nil : previous
+    }
+
+    /// Schreibt in die vorhandene Datei, in einer Transaktion: Nach einem Abbruch stellt SQLite den
+    /// alten Stand her, und offene Programme sehen den neuen.
+    /// - Returns: `previous`, wenn eine Kopie nötig war
+    private static func overwrite(
+        _ current: DatabaseQueue, _ path: String, with new: DatabaseQueue, previous: URL
+    ) throws -> URL? {
+        // Schließen löst die Sperren von SQLite in diesem Prozess, deshalb bis zum Ende offen halten.
+        var copies: [FileHandle] = []
+        defer { withExtendedLifetime(copies) {} }
+        return try current.writeWithoutTransaction { db in
+            var count: Int?
+            do {
+                count = try verify(db, path: path)
+            } catch let error as StoreError {
+                switch error {
+                case .newerSchema, .foreignDatabase: throw error
+                default: break
+                }
+            } catch let error as DatabaseError where error.isDamage {}
+            try restrictPermissions(path)
+            switch count {
+            case 0: break
+            case nil:
+                // Beschädigt: Eine Kopie über SQLite ließe weg, was der Kopf nicht mehr nennt.
+                copies = try copyBytes(path, to: previous.path)
+            default:
+                let folder = previous.deletingLastPathComponent().path
+                let temporary = temporaryPath(in: folder)
+                defer { removeAll(temporary) }
+                try explainingErrors(folder) {
+                    try copy(db, from: path, to: temporary)
+                    try BackupFile.addChecksum(to: temporary)
+                    guard rename(temporary, previous.path) == 0 else { throw posixError(folder) }
+                    try syncFolder(folder)
+                }
+            }
+            try new.read { try $0.backup(to: db) }
+            return count == 0 ? nil : previous
         }
     }
 
-    /// Eine fehlende oder leere Datei zählt als brauchbar, daraus macht `Store` ein neues Tagebuch.
-    /// Schließen löst die Sperren von SQLite in diesem Prozess, deshalb nur vor dem Öffnen nutzen.
-    private static func hasUsableHeader(_ file: URL) throws -> Bool {
-        guard FileManager.default.fileExists(atPath: file.path) else { return true }
-        let handle = try FileHandle(forReadingFrom: file)
+    private enum ContentState { case none, database, unusable }
+
+    private static func contentState(_ path: String) throws -> ContentState {
+        guard let info = try regularFile(path), info.st_size > 0 else {
+            // Ohne Hauptdatei löscht SQLite Nebendateien, darin kann aber noch etwas stehen.
+            let hasRest = try suffixes.contains { try (regularFile(path + $0)?.st_size ?? 0) > 0 }
+            return hasRest ? .unusable : .none
+        }
+        guard let handle = FileHandle(forReadingAtPath: path) else {
+            throw StoreError.fileAccess(path, reason: "Dafür fehlt die Berechtigung.")
+        }
         defer { try? handle.close() }
-        let header = try handle.read(upToCount: 16) ?? Data()
-        return header.isEmpty || header == Data("SQLite format 3\0".utf8)
+        let header = try handle.read(upToCount: 16)
+        return header == Data("SQLite format 3\0".utf8) ? .database : .unusable
     }
 
-    /// SQLite kann `file` nicht öffnen, also auch nicht sichern oder überschreiben. Deshalb eine
-    /// Kopie der Bytes samt Nebendateien und danach ein Austausch der ganzen Datei.
-    private static func replaceDamaged(
-        _ file: URL, with backup: Database, previous: URL
-    ) throws {
-        let files = FileManager.default
-        let existing = ["", "-journal", "-wal", "-shm"].filter {
-            files.fileExists(atPath: file.path + $0)
-        }
-        let new = file.deletingLastPathComponent().appending(path: ".quickwins-\(UUID()).sqlite")
-        var copies: [String] = []
+    /// Kopiert die Bytes samt Nebendateien. Der endgültige Name entsteht erst, wenn alles da ist.
+    /// - Returns: die offenen Originale, siehe `overwrite`
+    private static func copyBytes(_ path: String, to previous: String) throws -> [FileHandle] {
+        let folder = URL(filePath: previous).deletingLastPathComponent().path
+        let temporary = temporaryPath(in: folder)
+        var handles: [FileHandle] = []
+        var renamed: [String] = []
         do {
+            let existing = try suffixes.filter { try $0.isEmpty || regularFile(path + $0) != nil }
             for suffix in existing {
-                let content = try Data(contentsOf: URL(filePath: file.path + suffix))
-                try writeNew(content, to: URL(filePath: previous.path + suffix))
-                copies.append(previous.path + suffix)
+                var content = Data()
+                // Die Hauptdatei kann fehlen, wenn nur Nebendateien übrig sind.
+                if try regularFile(path + suffix) != nil {
+                    guard let handle = FileHandle(forReadingAtPath: path + suffix) else {
+                        throw StoreError.fileAccess(
+                            path + suffix, reason: "Dafür fehlt die Berechtigung.")
+                    }
+                    handles.append(handle)
+                    content = try handle.readToEnd() ?? Data()
+                }
+                try explainingErrors(folder) { try writeNew(content, to: temporary + suffix) }
             }
-            try copy(backup, to: new)
-        } catch {
-            for path in copies { try? files.removeItem(atPath: path) }
-            throw error
-        }
-        // Ab hier ist die Kopie vollständig und bleibt auf jeden Fall liegen.
-        do {
-            try syncFolder(of: file)
-            // Erst die alten Nebendateien weg, sonst spielt SQLite sie in die neue Datei ein.
-            for suffix in existing where !suffix.isEmpty {
-                try files.removeItem(atPath: file.path + suffix)
+            for suffix in existing {
+                guard rename(temporary + suffix, previous + suffix) == 0 else {
+                    throw posixError(folder)
+                }
+                renamed.append(previous + suffix)
             }
-            guard rename(new.path, file.path) == 0 else { throw posixError(file.path) }
-            try syncFolder(of: file)
+            try syncFolder(folder)
         } catch {
-            try? files.removeItem(at: new)
+            removeAll(temporary)
+            for path in renamed { unlink(path) }
             throw error
         }
+        return handles
     }
 
-    /// Kopiert mit der Online-Sicherung von SQLite in eine neue Datei.
-    private static func copy(_ db: Database, to url: URL) throws {
-        close(try createNew(url))
+    /// Kopiert mit der Online-Sicherung von SQLite in eine neue Datei ohne WAL-Modus.
+    private static func copy(_ db: Database, from source: String, to path: String) throws {
+        close(try createNew(path))
         do {
-            try DatabaseQueue(path: url.path).writeWithoutTransaction { try db.backup(to: $0) }
+            try explainingErrors(path, damaged: source) {
+                let new = try DatabaseQueue(path: path)
+                try new.writeWithoutTransaction {
+                    try db.backup(to: $0)
+                    try $0.execute(sql: "PRAGMA journal_mode = DELETE")
+                }
+                try new.close()
+            }
         } catch {
-            try? FileManager.default.removeItem(at: url)
+            removeAll(path)
             throw error
         }
     }
-}
 
-/// Schreibt eine neue Datei, die nur der eigene Benutzer lesen darf.
-func writeNew(_ data: Data, to url: URL) throws {
-    let file = FileHandle(fileDescriptor: try createNew(url), closeOnDealloc: true)
-    do {
-        try file.write(contentsOf: data)
-        try file.synchronize()
-    } catch {
-        try? FileManager.default.removeItem(at: url)
-        throw error
+    /// Verrät nach einem Abbruch, dass die Datei unfertig ist.
+    private static func temporaryPath(in folder: String) -> String {
+        "\(folder)/.quickwins-unfertig-\(UUID()).sqlite"
     }
-}
 
-/// O_EXCL überschreibt nichts und folgt keinem Symlink, auch keinem ohne Ziel.
-private func createNew(_ url: URL) throws -> Int32 {
-    let descriptor = open(url.path, O_CREAT | O_EXCL | O_RDWR, 0o600)
-    guard descriptor >= 0 else { throw posixError(url.path) }
-    return descriptor
-}
-
-private func syncFolder(of url: URL) throws {
-    let folder = url.deletingLastPathComponent().path
-    let descriptor = open(folder, O_RDONLY)
-    guard descriptor >= 0 else { throw posixError(folder) }
-    defer { close(descriptor) }
-    guard fsync(descriptor) == 0 else { throw posixError(folder) }
-}
-
-/// Gerät und Nummer der Datei, erkennt auch Symlinks und Hardlinks. `nil`, wenn es sie nicht gibt.
-private func fileID(_ url: URL) throws -> [UInt64]? {
-    var info = stat()
-    guard stat(url.path, &info) == 0 else {
-        if errno == ENOENT { return nil }
-        throw posixError(url.path)
+    private static func removeAll(_ path: String) {
+        for suffix in suffixes { unlink(path + suffix) }
     }
-    return [UInt64(truncatingIfNeeded: info.st_dev), UInt64(info.st_ino)]
-}
 
-private func posixError(_ path: String) -> StoreError {
-    switch errno {
-    case EEXIST: .fileExists(path)
-    case ENOENT, ENOTDIR: .fileAccess(path, reason: "Den Ordner gibt es nicht.")
-    case EACCES, EPERM: .fileAccess(path, reason: "Dafür fehlt die Berechtigung.")
-    case ENOSPC: .fileAccess(path, reason: "Der Speicherplatz ist voll.")
-    case let code: .fileAccess(path, reason: String(cString: strerror(code)))
+    private static func requireWritable(_ path: String) throws {
+        guard access(path, W_OK) == 0 else {
+            throw StoreError.fileAccess(path, reason: "Sie ist schreibgeschützt.")
+        }
     }
 }
 
 /// Macht aus Fehlern von SQLite einen verständlichen Satz mit dem Namen der betroffenen Datei.
-private func explainingErrors<T>(_ path: String, _ work: () throws -> T) throws -> T {
+/// `fileAccess` zu einer Zwischendatei nennt `path`, weil niemand deren Namen kennt.
+private func explainingErrors<T>(
+    _ path: String, damaged: String? = nil, _ work: () throws -> T
+) throws -> T {
     do {
         return try work()
+    } catch StoreError.fileAccess(let file, let reason) where file.contains("/.quickwins-unfertig-")
+    {
+        throw StoreError.fileAccess(path, reason: reason)
     } catch let error as DatabaseError {
-        if error.isDamage { throw StoreError.damaged(path) }
+        if error.isDamage { throw StoreError.damaged(damaged ?? path) }
         let reason =
             switch error.resultCode.primaryResultCode {
-            case .SQLITE_BUSY: "Ein anderes Programm benutzt sie gerade."
+            case .SQLITE_BUSY, .SQLITE_LOCKED:
+                "Ein anderes Programm benutzt sie gerade. "
+                    + "Bitte dort schließen und noch einmal versuchen."
             case .SQLITE_CANTOPEN: "Sie lässt sich nicht öffnen."
             case .SQLITE_FULL: "Der Speicherplatz ist voll."
             default: error.description

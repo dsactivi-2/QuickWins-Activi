@@ -17,8 +17,15 @@ struct Restore: ParsableCommand {
 
     func run() throws {
         let diary = try Store.defaultURL()
-        let previous = try Store.restore(from: URL(filePath: datei), to: diary)
+        let result = try Store.restore(from: URL(filePath: datei), to: diary)
         print("Wiederhergestellt: \(diary.path)")
-        if let previous { print("Bisheriges Tagebuch: \(previous.path)") }
+        if let previous = result.previous { print("Bisheriges Tagebuch: \(previous.path)") }
+        if !result.hasChecksum {
+            let warning =
+                "Achtung: \(datei) hat keine Prüfsumme, wohl weil sie von Hand kopiert wurde. "
+                + "Schäden im Text der Einträge sind deshalb nicht erkennbar. "
+                + "Bitte die Einträge durchsehen.\n"
+            try FileHandle.standardError.write(contentsOf: Data(warning.utf8))
+        }
     }
 }
