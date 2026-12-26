@@ -76,10 +76,10 @@ private func permissions(_ url: URL) throws -> Int? {
     let store = try Store(url: folder.diary)
     try store.upsert(entry("0"))
     let diary = folder.diary
-    let writer = Task.detached { try writePairsUntilCancelled(diary) }
+    let writer = Task.detached { try await writePairsUntilCancelled(diary) }
     var sizes: Set<Int> = []
     // Bis der Schreiber zwischen den Sicherungen nachweislich weitergekommen ist.
-    for _ in 0..<500 where sizes.count < 5 {
+    for _ in 0..<2_000 where sizes.count < 5 {
         let file = folder.url.appending(path: "sicherung-\(UUID()).sqlite")
         try store.backup(to: file)
         let changes = try Store(url: file).changes(since: 0)
@@ -95,19 +95,24 @@ private func permissions(_ url: URL) throws -> Int? {
     #expect(sizes.count == 5)
 }
 
-/// Synchron, damit das Ende der Aufgabe keinen laufenden Schreibvorgang trifft.
-private func writePairsUntilCancelled(_ diary: URL) throws {
+private func writePairsUntilCancelled(_ diary: URL) async throws {
     let store = try Store(url: diary)
     var count = 0
     while !Task.isCancelled {
         count += 1
-        try store.database.write { db in
-            // Beide Änderungen gehören zusammen, eine halbe Transaktion fiele auf.
-            try db.execute(sql: "UPDATE entry SET summary = ? WHERE number = 1", arguments: [count])
-            try db.execute(
-                sql: "UPDATE entry SET openItems = ? WHERE number = 1", arguments: [count])
-        }
+        try writePair(count, store)
         try store.upsert(entry(String(repeating: "Text ", count: 500)))
+        // Gibt den Thread frei, bei wenigen Kernen käme der Test sonst nicht weiter.
+        try? await Task.sleep(for: .milliseconds(1))
+    }
+}
+
+/// Synchron: Das Ende der Aufgabe bräche `write` mit `await` mitten im Schreiben ab.
+private func writePair(_ count: Int, _ store: Store) throws {
+    try store.database.write { db in
+        // Beide Änderungen gehören zusammen, eine halbe Transaktion fiele auf.
+        try db.execute(sql: "UPDATE entry SET summary = ? WHERE number = 1", arguments: [count])
+        try db.execute(sql: "UPDATE entry SET openItems = ? WHERE number = 1", arguments: [count])
     }
 }
 

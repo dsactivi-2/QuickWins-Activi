@@ -75,7 +75,12 @@ private final class CommandLineRun {
     }
     try store.backup(to: quickwins.folder.appending(path: "s.sqlite"))
     let diary = quickwins.diary
-    let writers = (0..<2).map { _ in Task.detached { try writeUntilCancelled(diary) } }
+    let writers = (0..<2).map { _ in Task.detached { try await writeUntilCancelled(diary) } }
+    // Bei wenigen Kernen beginnen die Schreiber erst, wenn der Test wartet.
+    for _ in 0..<3_000 {
+        if try store.list().count > 200 { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
     for _ in 0..<10 {
         let result = try quickwins("restore", "s.sqlite")
         #expect(result.code == 0, "\(result.err)")
@@ -95,8 +100,7 @@ private final class CommandLineRun {
     #expect(written.isEmpty, "\(written.count) Einträge verloren")
 }
 
-/// Synchron, damit das Ende der Aufgabe keinen laufenden Schreibvorgang trifft.
-private func writeUntilCancelled(_ diary: URL) throws -> [String] {
+private func writeUntilCancelled(_ diary: URL) async throws -> [String] {
     let store = try Store(url: diary)
     var written: [String] = []
     while !Task.isCancelled {
@@ -104,7 +108,7 @@ private func writeUntilCancelled(_ diary: URL) throws -> [String] {
         try store.upsert(Entry(source: .manual, project: "demo", summary: text))
         written.append(text)
         // Ohne Pause kommt restore bei zwei Schreibern kaum an die Reihe.
-        Thread.sleep(forTimeInterval: 0.002)
+        try? await Task.sleep(for: .milliseconds(5))
     }
     return written
 }
