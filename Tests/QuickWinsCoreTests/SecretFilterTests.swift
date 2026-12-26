@@ -382,6 +382,56 @@ func neueNamenVerdeckenKeinInneresGeheimnis(_ name: String) {
     #expect(!redact("\(name)\"?token=\"}\(a)").contains(a))
 }
 
+/// Reicht der Wert des ersten Namens über den zweiten hinweg, darf dessen Wert trotzdem nicht stehen bleiben.
+@Test(arguments: [
+    "Token: abc123", "DB_PASSWORD=abc123", "password=\"x y\"", "--password abc",
+    "credentials: {a: 1",
+    "Passwort: „x y“", "password.value=abc", "„Passwort“: abc", "secret: ",
+])
+func ersterNameVerdecktDenZweitenNicht(_ first: String) {
+    let a = fake(9)
+    for separator in ["\\n", "\\\\n", "\n", "\r\n", " ", ", ", ",", ";", "&", "{"] {
+        for second in [
+            "„Passwort“: „\(a)“", "Passwort: „zwei \(a)“", "token: „zwei \(a)“",
+            "password.value=\(a)",
+            "password-1=\(a)", "API  Key: \(a)", "Authorization:\\ Bearer\\ \(a)",
+            "\"--password\" \"\(a)\"", "password=ab\"&\(a)", "password='x'\"\(a)\"",
+        ] {
+            for text in [
+                "{\"text\":\"\(first)\(separator)\(second)\"}", first + separator + second,
+            ] {
+                let once = redact(text)
+                #expect(!once.contains(a), "\(text) \(once)")
+                #expect(redact(once) == once, "\(text)")
+            }
+        }
+    }
+}
+
+@Test func beideSuchenLoeschenImSelbenText() {
+    let a = fake(9)
+    for (text, expected) in [
+        ("credentials: {token: „zwei \(a)“}", "credentials: \(removed) \(removed)}"),
+        (
+            "{\"text\":\"Token: abc123\\n„Passwort“: „\(a)“\"}",
+            "{\"text\":\"Token: \(removed) \(removed)\"}"
+        ),
+        // `[ENTFERNT]` in der Eingabe bleibt an seiner Stelle.
+        (
+            "\(removed) Token: abc123\\n„Passwort“: „\(removed) \(a)“ \(removed)\nPasswort: \(removed)",
+            "\(removed) Token: \(removed) \(removed) \(removed)\nPasswort: \(removed)"
+        ),
+        ("\(removed)password=\(a)", "\(removed)password=\(removed)"),
+        (
+            "token=\(pem("BEGIN", privateKey))--password «string = \(a)",
+            "token=\(removed) \(removed)"
+        ),
+    ] {
+        #expect(redact(text) == expected)
+        #expect(redact(expected) == expected)
+    }
+}
+
 @Test func ungewoehnlicheSchreibweisenVerschwinden() {
     let a = fake(9)
     for (text, expected) in [
@@ -684,6 +734,17 @@ func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
     #expect(redact(once) == once)
 }
 
+/// Direkt geprüft: Kein bekannter Text erreicht die letzte Stufe, sie begrenzt nur die Laufzeit.
+@Test func abDemViertenDurchlaufVerschwindetDerGanzeText() {
+    let bytes = Array("eins zwei\ndrei vier\nfünf".utf8)
+    let hits = [5..<7, 6..<8, 8..<9]
+    #expect(disjoint(hits, in: bytes, scope: RedactionScope(0)) == [5..<8, 8..<9])
+    #expect(disjoint(hits, in: bytes, scope: RedactionScope(1)) == [5..<8, 8..<9])
+    #expect(disjoint(hits, in: bytes, scope: RedactionScope(2)) == [0..<9])
+    #expect(disjoint(hits, in: bytes, scope: RedactionScope(3)) == [0..<bytes.count])
+    #expect(disjoint(hits, in: bytes, scope: RedactionScope(9)) == [0..<bytes.count])
+}
+
 /// Viele Namen in einem Wert, danach eine lange Folge: Kein Name darf die Folge neu lesen.
 /// Klein und nacheinander, weil ein anderer Test den Speicher des ganzen Prozesses misst.
 @Test func vieleNamenVorLangerFolgeBleibenSchnell() {
@@ -902,7 +963,8 @@ private let ungewoehnlicheFolgen: [String] = [
     "„", "“", "’", "password=„", "password=„a", "password=„a“ ", "password=„a’“b",
     "„password“: “", "password='a'\"", "\"pw='a'\"", "\"--password\" \"", "key  ", "\\ ",
     "password=\\ ",
-    "\r", "password=\"a\r", "-1", "password-1.value", "password\u{200b}",
+    "token: a\\n„Passwort“: „a ", "{token: „a", "\r", "password=\"a\r", "-1", "password-1.value",
+    "password\u{200b}",
     pem("BEGIN", privateKey) + " und ",
     pem("BEGIN", privateKey) + " und " + pem("END", privateKey),
 ]

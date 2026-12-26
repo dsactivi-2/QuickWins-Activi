@@ -40,7 +40,7 @@ So bleiben Namen wie `sk-toggleable-2-content` stehen.
 - `+`, `/`, `=`, `...` und `…` kommen nicht vor.
 - Jede Zeile mit Wörtern enthält ein durchgehend kleingeschriebenes Wort mit mindestens drei Buchstaben. Ab der zweiten Zeile sind es mindestens zwei Wörter.
 
-**Verschachtelte Zuweisungen:** Ein Wert ohne Anführungszeichen kann den nächsten Namen enthalten, etwa in `password: abc,api_key: …`, `secret = {apiKey: "…"}` oder mit ausgeschriebenem `\n` dazwischen. Der Filter sucht deshalb auch innerhalb eines gelöschten Werts weiter und entfernt den Wert des enthaltenen Namens mit.
+**Verschachtelte Zuweisungen:** Ein Wert ohne Anführungszeichen kann den nächsten Namen enthalten, etwa in `password: abc,api_key: …`, `secret = {apiKey: "…"}` oder mit ausgeschriebenem `\n` dazwischen, wie in JSON. Der Filter sucht deshalb auch innerhalb eines gelöschten Werts weiter und entfernt den Wert des enthaltenen Namens mit. Das gilt auch, wenn der zweite Name oder Wert ungewöhnlich geschrieben ist: `Token: abc\n„Passwort“: „…“`, `DB_PASSWORD=abc\npassword.value=…`, `credentials: {token: „zwei …“}`.
 
 Farbcodes, JSON-Escapes (`\u003d`) und URL-Kodierung (`%3D`) direkt vor einem Schlüssel stören nicht.
 
@@ -53,9 +53,9 @@ Die Formate stammen aus den Regeln von Gitleaks v8.30.1 und den Seiten der Anbie
 - Werte nach einem Schalter ohne Anführungszeichen, die mit `-` beginnen, sie gelten als nächster Schalter
 - Name und Wert als zwei Argumente: `getenv("API_KEY", "…")`, `define('DB_PASSWORD', '…')`, `gh secret set NAME --body …`, `aws configure set aws_secret_access_key …`
 - Aufrufe, Listen und zusammengesetzte Werte: `Token("…")`, `let token: [String] = ["…"]`, `secret = {a: 1, value: "…"}`, `{"password":{"value":"…"}}`, der zweite Teil von `password = "a" + "…"`
-- ein geheimer Name in einem Wert, der selbst in den gleichen Anführungszeichen steht: `export TOKEN="$(PGPASSWORD="…" psql)"`, `DB_PASSWORD="${DB_PASSWORD:-"…"}"`. Ebenso, wenn ein schließendes Anführungszeichen fehlt: `password="abc, token="…"`, oder der äußere Wert direkt hinter dem inneren Trennzeichen endet und ein Satzzeichen folgt: `credentials="password="}…`. Das gilt nur, wenn der äußere Name in üblicher Schreibweise dasteht. Bei `password.value`, `password-1`, `„Passwort“`, `API  Key` und `"--password" "…"` wird zuerst das innere Geheimnis entfernt, danach der äußere Wert
+- ein geheimer Name in einem Wert, der selbst in den gleichen Anführungszeichen steht: `export TOKEN="$(PGPASSWORD="…" psql)"`, `DB_PASSWORD="${DB_PASSWORD:-"…"}"`. Ebenso, wenn ein schließendes Anführungszeichen fehlt: `password="abc, token="…"`, oder der äußere Wert direkt hinter dem inneren Trennzeichen endet und ein Satzzeichen folgt: `credentials="password="}…`. Das gilt nur, wenn der äußere Name in üblicher Schreibweise dasteht. Bei `password.value`, `password-1`, `„Passwort“`, `API  Key` und `"--password" "…"` verschwindet auch das innere Geheimnis
 - ein maskiertes Anführungszeichen hinter `:-`, wie in JSON: `${DB_PASSWORD:-\"…\"}`
-- der Rest eines gekürzten Schlüssels zwischen Anfangs- und Endzeile, wenn er wie normaler Text aussieht: ein einzelnes kleingeschriebenes Stück ohne Zeilenumbruch (`-----BEGIN PRIVATE KEY----- abcd -----END PRIVATE KEY-----`) oder ein Stück, das wie ein Wort geschrieben ist (`abcd`, `Abcd`, `ABCD`), neben normalem Text in derselben Zeile
+- der Rest eines gekürzten Schlüssels zwischen Anfangs- und Endzeile, wenn er wie normaler Text aussieht: ein einzelnes kleingeschriebenes Stück ohne Zeilenumbruch (`-----BEGIN PRIVATE KEY----- abcd -----END PRIVATE KEY-----`) oder ein Stück, das wie ein Wort geschrieben ist (`abcd`, `Abcd`, `ABCD`), neben normalem Text in derselben Zeile. Ebenso eine Zeile nur aus Ziffern (`9090`), wenn im Block sonst nur normaler Text steht
 - typografische Anführungszeichen als Escape (`\u201e`, `&bdquo;`) und ein Doppelpunkt innerhalb der Anführungszeichen des Namens: `„Passwort:“ …`
 - ein Schalter in Anführungszeichen mit einem Wert ohne: `"--password" …`
 - Namen in runden, geschweiften oder spitzen Klammern: `(password)=…`, `{password}: …`, `<password>=…`. `$(PWD):/app` und `(token) => …` sind in Code zu häufig
@@ -100,12 +100,12 @@ Fehlt das schließende Anführungszeichen, verschwindet der Rest der Zeile: Aus 
 
 Zwischen Anfang und Ende eines erwähnten Schlüsselblocks verschwindet auch normaler Text, sobald dort ein Commit-Hash, ein Pfad, ein Name wie `SecretFilter` oder eine Überschrift aus einem Wort steht (Bedingung oben).
 
-Der Filter sucht zuerst nach den üblichen Schreibweisen, bis nichts mehr gefunden wird, danach nach den ungewöhnlichen (Liste im Code bei `isRare`). Findet er dabei etwas, beginnt er von vorn.
+Zwei Suchen lesen jeweils denselben unveränderten Text: eine nur nach den üblichen Schreibweisen, eine zusätzlich nach den ungewöhnlichen (Liste im Code bei `isRare`). Gelöscht wird alles, was mindestens eine der beiden findet. So kann keine der anderen einen Namen wegnehmen. Bleibt danach ein neuer Treffer übrig, beginnt der Filter von vorn.
 
-Legt ein Treffer immer wieder den nächsten frei, hört jede der beiden Suchen nach zwei Durchläufen auf, einzelne Werte zu ersetzen: Dann verschwindet die ganze Zeile, ab ihrem vierten Durchlauf der ganze Text. Sonst ließe sich die Laufzeit mit einem konstruierten Text beliebig strecken. Vor der Trennung in zwei Suchen waren in 3 Millionen Zufallstexten aus ungünstigen Bausteinen höchstens vier Durchläufe nötig, der letzte davon nur zur Kontrolle. Die Stufe „ganzer Text“ wurde dabei nie erreicht, sie ist nur eine Absicherung und hat keinen eigenen Test.
+Auch innerhalb einer Suche kann ein Treffer den nächsten freilegen. Geschieht das immer wieder, ersetzt sie nur in zwei Durchläufen einzelne Werte: Im dritten verschwindet die ganze Zeile, ab dem vierten der ganze Text. Dieselben Stufen gelten für das Von-vorn-Beginnen. Sonst ließe sich die Laufzeit mit einem konstruierten Text beliebig strecken. Die Stufe „ganzer Text“ ist nur eine Absicherung: Nach der Stufe „ganze Zeile“ blieb in über 30 Millionen Zufallstexten aus ungünstigen Bausteinen nie ein Treffer übrig. Ihr Test `abDemViertenDurchlaufVerschwindetDerGanzeText` prüft sie deshalb direkt statt über einen Text.
 
 ## Neue Muster
 
 Jedes Muster braucht einen Test mit künstlichem Wert und einen mit ähnlichem harmlosem Text. Testwerte entstehen erst im Test, sonst schlägt Gitleaks an. Neue ungünstige Eingaben gehören in den Zeittest `einMegabyteBrauchtNurLineareZeit`.
 
-Ziel auf dem Mac ist 1 MB in unter 2 Sekunden, gemessen am 26.12.2026 im Debug-Build: höchstens 0,8 Sekunden, während andere Builds liefen. Der Test sichert das lineare Wachstum: 1 MB darf weniger als das 32-Fache der Rechenzeit von 62,5 KB brauchen (linear etwa 16, quadratisch bis 256). Die 5 Sekunden darin sind nur eine Obergrenze.
+Ziel auf dem Mac ist 1 MB in unter 2 Sekunden, gemessen am 26.12.2026 im Debug-Build: höchstens 1,1 Sekunden, während andere Builds liefen. Der Test sichert das lineare Wachstum: 1 MB darf weniger als das 32-Fache der Rechenzeit von 62,5 KB brauchen (linear etwa 16, quadratisch bis 256). Die 5 Sekunden darin sind nur eine Obergrenze.

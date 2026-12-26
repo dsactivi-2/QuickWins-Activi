@@ -4,61 +4,108 @@
 /// Was erkannt wird und was nicht, steht in `docs/secret-filter.md`.
 public func redact(_ text: String) -> String {
     var bytes = Array(text.utf8)
-    var isChanged = false
-    var rarePasses = 0
-    // Ungewöhnliche Schreibweisen kommen erst dran, wenn die üblichen nichts mehr finden. Sonst verdeckt in
-    // `password.value="${DB_PASSWORD:-"…"}"` der äußere Name den inneren und dessen Wert bleibt stehen.
-    repeat {
-        var passes = 0
-        // Eine Ersetzung kann einen neuen Treffer freilegen. Wiederholt wird, bis nichts mehr gefunden wird,
-        // deshalb ändert zweimal filtern nichts. Übliche Texte brauchen höchstens drei Durchläufe. Mehr braucht
-        // nur eine Kette, in der jeder Treffer den nächsten freilegt: Dann verschwinden ganze Zeilen, zuletzt alles.
-        // Zuerst Adressen: Danach steht in `https://x-access-token:…@host` kein Name mehr, der den Host mitnimmt.
-        while redactOnce(&bytes, [Scanner.urlCredentials, Scanner.secrets], scope: Scope(passes)) {
-            passes += 1
+    var passes = 0
+    // Beide Suchen lesen denselben Text, gelöscht wird, was eine von beiden findet. Nacheinander nähme die eine
+    // der anderen den Namen weg oder verdeckte in `password.value="${DB_PASSWORD:-"…"}"` das innere Geheimnis.
+    while true {
+        let usual = secretRanges(in: bytes, isRare: false)
+        let rare = secretRanges(in: bytes, isRare: true)
+        // Finden beide dasselbe, ist auch danach für keine mehr etwas übrig. Sonst kann ein neuer Treffer
+        // freiliegen. Deshalb ändert zweimal filtern nichts.
+        if usual == rare {
+            if usual.isEmpty, passes == 0 { return text }
+            return String(decoding: replacing(usual, in: bytes), as: UTF8.self)
         }
-        isChanged = isChanged || passes > 0 || rarePasses > 0
-        rarePasses += 1
-    } while redactOnce(&bytes, [Scanner.rareSpellings], scope: Scope(rarePasses - 1))
-    return isChanged ? String(decoding: bytes, as: UTF8.self) : text
+        let ranges = disjoint(merged(usual, rare), in: bytes, scope: RedactionScope(passes))
+        bytes = replacing(ranges, in: bytes)
+        passes += 1
+    }
 }
 
+/// Alles, was eine Suche samt ihren Wiederholungen findet, als getrennte Bereiche in `text` nach Anfang geordnet.
+///
 /// Von Hand geschrieben statt mit `NSRegularExpression`: ICU bricht bei zu tiefem Stapel ohne Fehlermeldung
 /// ab, dann bliebe der Rest ungefiltert.
-private func redactOnce(
-    _ bytes: inout [UInt8], _ steps: [(Scanner) -> () -> [Range<Int>]], scope: Scope
-) -> Bool {
-    var isChanged = false
-    for step in steps {
-        var ranges = bytes.withUnsafeBufferPointer { step(Scanner(bytes: $0))() }
-        if ranges.isEmpty { continue }
-        isChanged = true
-        switch scope {
-        case .match: break
-        case .line: ranges = lines(of: ranges, in: bytes)
-        case .text: ranges = [0..<bytes.count]
-        }
-        var result: [UInt8] = []
-        result.reserveCapacity(bytes.count)
-        var position = 0
-        for range in ranges where range.upperBound > position {
-            // Überschneidungen werden zu einem Treffer.
-            if range.lowerBound >= position {
-                result += bytes[position..<range.lowerBound]
-                result += marker
+private func secretRanges(in text: [UInt8], isRare: Bool) -> [Range<Int>] {
+    var found: [Range<Int>] = []
+    var bytes = text
+    var passes = 0
+    var isChanged = true
+    // Eine Ersetzung kann einen neuen Treffer freilegen. Übliche Texte brauchen höchstens drei Durchläufe. Mehr
+    // braucht nur eine Kette, in der jeder Treffer den nächsten freilegt: Dann verschwinden ganze Zeilen,
+    // zuletzt alles.
+    while isChanged {
+        isChanged = false
+        // Zuerst Adressen: Danach steht in `https://x-access-token:…@host` kein Name mehr, der den Host mitnimmt.
+        for step in [Scanner.urlCredentials, Scanner.secrets] {
+            let hits = bytes.withUnsafeBufferPointer {
+                step(Scanner(bytes: $0, isRare: isRare))()
             }
-            position = range.upperBound
+            if hits.isEmpty { continue }
+            isChanged = true
+            let ranges = disjoint(hits, in: bytes, scope: RedactionScope(passes))
+            found = disjoint(
+                merged(found, origins(of: ranges, replaced: found)), in: text, scope: .match)
+            bytes = replacing(found, in: text)
         }
-        result += bytes[position...]
-        bytes = result
+        passes += 1
     }
-    return isChanged
+    return found
 }
 
-private enum Scope {
+/// Rechnet Bereiche auf den Text zurück, in dem `replaced` noch nicht ersetzt war. Ein Bereich, der ein
+/// eingesetztes `[ENTFERNT]` berührt, umfasst alles, was es ersetzt hat.
+private func origins(of ranges: [Range<Int>], replaced: [Range<Int>]) -> [Range<Int>] {
+    var next = 0
+    var shift = 0
+    func origin(_ position: Int, _ inside: (Range<Int>) -> Int) -> Int {
+        while next < replaced.count,
+            replaced[next].lowerBound - shift + marker.count <= position
+        {
+            shift += replaced[next].count - marker.count
+            next += 1
+        }
+        return next < replaced.count && replaced[next].lowerBound - shift < position
+            ? inside(replaced[next]) : position + shift
+    }
+    return ranges.map { range in
+        let start = origin(range.lowerBound) { $0.lowerBound }
+        return start..<origin(range.upperBound) { $0.upperBound }
+    }
+}
+
+/// Nicht `private`, damit der Test die Stufen direkt prüfen kann.
+enum RedactionScope {
     case match, line, text
 
     init(_ passes: Int) { self = passes < 2 ? .match : passes < 3 ? .line : .text }
+}
+
+/// Überschneidungen werden zu einem Bereich, angrenzende bleiben getrennt.
+func disjoint(_ ranges: [Range<Int>], in bytes: [UInt8], scope: RedactionScope) -> [Range<Int>] {
+    if scope == .text { return [0..<bytes.count] }
+    let ranges = scope == .line ? lines(of: ranges, in: bytes) : ranges
+    var result: [Range<Int>] = []
+    for range in ranges where range.upperBound > result.last?.upperBound ?? 0 {
+        if let last = result.last, range.lowerBound < last.upperBound {
+            result[result.count - 1] = last.lowerBound..<range.upperBound
+        } else {
+            result.append(range)
+        }
+    }
+    return result
+}
+
+private func replacing(_ ranges: [Range<Int>], in bytes: [UInt8]) -> [UInt8] {
+    var result: [UInt8] = []
+    result.reserveCapacity(bytes.count)
+    var position = 0
+    for range in ranges {
+        result += bytes[position..<range.lowerBound]
+        result += marker
+        position = range.upperBound
+    }
+    return result + bytes[position...]
 }
 
 private func lines(of ranges: [Range<Int>], in bytes: [UInt8]) -> [Range<Int>] {
@@ -72,6 +119,23 @@ private func lines(of ranges: [Range<Int>], in bytes: [UInt8]) -> [Range<Int>] {
         lines.append(start..<end)
     }
     return lines
+}
+
+/// Beide Listen sind nach Anfang geordnet, das Ergebnis auch.
+private func merged(_ first: [Range<Int>], _ second: [Range<Int>]) -> [Range<Int>] {
+    if first.isEmpty { return second }
+    if second.isEmpty { return first }
+    var result: [Range<Int>] = []
+    result.reserveCapacity(first.count + second.count)
+    var i = 0
+    for range in second {
+        while i < first.count, first[i].lowerBound <= range.lowerBound {
+            result.append(first[i])
+            i += 1
+        }
+        result.append(range)
+    }
+    return result + first[i...]
 }
 
 private let schemes: [StaticString] = ["bearer", "basic", "token", "bot", "apikey"]
@@ -144,9 +208,9 @@ private struct Scanner {
     let count: Int
     let classes = classTable
     let cache = Cache()
-    /// Sucht nach ungewöhnlichen Schreibweisen: Werte wie „zwei Wörter“, `'a'"b"` und `ab"&c`, Namen wie
+    /// Erkennt auch ungewöhnliche Schreibweisen: Werte wie „zwei Wörter“, `'a'"b"` und `ab"&c`, Namen wie
     /// `password.value`, `password-1`, „Passwort“ und `API  Key`, dazu `"--password" "…"` und `Bearer\ …`.
-    var isRare = false
+    let isRare: Bool
 
     /// Zuletzt gelesener Wert und Bearer-Text. Wer darin neu anfängt, endet an derselben Stelle.
     final class Cache {
@@ -156,36 +220,15 @@ private struct Scanner {
         var typographic = [(range: 0..<0, isClosed: false), (range: 0..<0, isClosed: false)]
     }
 
-    init(bytes: UnsafeBufferPointer<UInt8>) {
+    init(bytes: UnsafeBufferPointer<UInt8>, isRare: Bool) {
         self.bytes = bytes
+        self.isRare = isRare
         count = bytes.count
     }
 
     func secrets() -> [Range<Int>] {
         [knownKeys(), headers(), options(), assignments()]
             .reduce(keyBlocks(), merged)
-    }
-
-    func rareSpellings() -> [Range<Int>] {
-        var scanner = self
-        scanner.isRare = true
-        return [scanner.options(), scanner.assignments()].reduce(scanner.headers(), merged)
-    }
-
-    private func merged(_ first: [Range<Int>], _ second: [Range<Int>]) -> [Range<Int>] {
-        if first.isEmpty { return second }
-        if second.isEmpty { return first }
-        var result: [Range<Int>] = []
-        result.reserveCapacity(first.count + second.count)
-        var i = 0
-        for range in second {
-            while i < first.count, first[i].lowerBound <= range.lowerBound {
-                result.append(first[i])
-                i += 1
-            }
-            result.append(range)
-        }
-        return result + first[i...]
     }
 }
 
@@ -1106,16 +1149,8 @@ extension Scanner {
             return lineEnd > content
                 ? (content..<lineEnd, lineEnd, lineEnd) : (nil, content, content)
         }
-        var end = valueEnd(from: i)
-        if let quote = typographicQuote(at: i) {
-            let quotedEnd = typographicEnd(from: i)
-            // Reicht der Text weiter als bis zum Leerraum, bleibt zuerst das öffnende Zeichen stehen. So findet
-            // die Suche nach ungewöhnlichen Schreibweisen auch den Rest.
-            if !isRare, quotedEnd > end {
-                return (end > quote.end ? quote.end..<end : nil, end, i)
-            }
-            end = max(end, quotedEnd)
-        }
+        // Der Wert in typografischen Anführungszeichen verschwindet samt Zeichen und direkt folgendem Text.
+        let end = max(valueEnd(from: i), isRare ? typographicEnd(from: i) : i)
         if end == i { return (nil, i, i) }
         if let next = literalEnd(i..<end) { return (nil, next, next) }
         return (i..<end, end, i)
