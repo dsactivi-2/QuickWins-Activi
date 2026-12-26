@@ -83,6 +83,38 @@ func manuelleEintraegeBleibenGetrennt(sessionID: String?) throws {
     #expect(saved.isEditedByHand)
 }
 
+@Test func inzwischenGeaenderteFassungWirdNichtUeberschrieben() throws {
+    let diary = TemporaryDiary()
+    let store = try diary.open()
+    let shown = try store.upsert(entry("gezeigt", session: "s"))
+    var mine = shown
+    mine.summary = "von Hand"
+    // Ein neuer Lauf ohne neuen Text ist keine andere Fassung.
+    try store.upsert(entry("gezeigt", session: "s", at: 2_000))
+    let saved = try store.update(mine, expected: shown)
+    #expect(saved.summary == "von Hand")
+
+    for change: (inout Entry) -> Void in [
+        { $0.createdAt = Date(timeIntervalSince1970: 1) }, { $0.project = "anders" },
+        { $0.summary = "anders" }, { $0.openItems = "anders" },
+    ] {
+        let current = try #require(try store.get(shown.id))
+        var other = current
+        change(&other)
+        other = try diary.open().update(other)
+        #expect(throws: StoreError.changedMeanwhile(shown.id)) {
+            try store.update(mine, expected: current)
+        }
+        #expect(throws: StoreError.changedMeanwhile(shown.id)) {
+            try store.delete(shown.id, expected: current)
+        }
+        #expect(try store.get(shown.id) == other)
+        try store.update(saved)
+    }
+    try store.delete(shown.id, expected: saved)
+    #expect(try store.list().isEmpty)
+}
+
 @Test func automatikLaesstHandarbeitUnveraendert() throws {
     let diary = TemporaryDiary()
     let store = try diary.open()

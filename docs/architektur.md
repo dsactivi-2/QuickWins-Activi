@@ -1,6 +1,6 @@
 # Architektur
 
-Zielbild. Fertig sind bisher das gemeinsame Modell, der Speicher, der Leser für Claude Code und das [Design](design.md) von App und Dashboard mit Beispieldaten, der Rest entsteht über die Issues.
+Zielbild. Fertig sind bisher das gemeinsame Modell, der Speicher, der Leser für Claude Code die [Mac-App](#mac-app) und das [Design](design.md) des Dashboards mit Beispieldaten, der Rest entsteht über die Issues.
 
 ```mermaid
 flowchart LR
@@ -51,12 +51,22 @@ Je Programm gibt es eine Umsetzung von `TranscriptReader`. Sie liefert eine `Ses
 `Store` öffnet ein Tagebuch, genau eine SQLite-Datei. Mehrere Prozesse dürfen gleichzeitig schreiben, SQLite reiht sie hintereinander ein.
 
 - **Automatik:** `upsert` erkennt den Eintrag an `source` und `sessionID` und fasst von Hand geänderte oder gelöschte Einträge nicht an.
-- **Von Hand:** `update` und `delete` setzen `isEditedByHand`. Gelöschte Einträge verlieren ihren Inhalt, die Zeile bleibt als Markierung.
+- **Von Hand:** `update` und `delete` setzen `isEditedByHand`. Gelöschte Einträge verlieren ihren Inhalt, die Zeile bleibt als Markierung. Mit `expected` geschieht beides nur, wenn noch die Fassung gespeichert ist, die der Mensch vor sich hatte.
 - **Lesen:** `get` und `list` zeigen keine gelöschten Einträge. `changes(since:)` liefert auch sie, sortiert nach Nummer.
 - **Rechte:** Die Tagebuchdatei bekommt 0600 (auch beim Öffnen einer vorhandenen Datei), neue Ordner 0700. Schon vorhandene Nebendateien bekommen ebenfalls 0600, Symlinks und Ordner an ihrer Stelle lässt `Store` unberührt. An Dateien, die `Store` ablehnt, ändert QuickWins weder Inhalt noch Rechte. SQLite selbst räumt beim Öffnen aber nach einem Absturz auf: Ein unterbrochener Schreibvorgang wird zurückgenommen, bei Dateien im WAL-Modus werden festgeschriebene Änderungen in die Hauptdatei übernommen. Dabei können sich die Bytes der Datei ändern und Nebendateien (`-journal`, `-wal`, `-shm`) entstehen oder verschwinden. Festgeschriebene Daten bleiben erhalten.
 - **Schema:** Ein Tagebuch trägt in `PRAGMA application_id` die feste Kennung `0x5157494E` („QWIN“), die Version steht in `PRAGMA user_version`. `Store` öffnet Dateien mit Kennung, aktueller Version und Tabelle `entry`, eine leere Datei wird zum neuen Tagebuch. Alles andere, auch Dateien mit der Kennung, aber fremdem Inhalt, lehnt `Store` als fremd ab; eine Datei mit der Kennung und neuerer Version meldet eine neuere Version. Wer `Source` erweitert, erhöht die Schemaversion, weil ältere Programme die neue Quelle sonst nicht lesen können.
 
 Die Wahl von GRDB und dem Journal begründet [ADR 0003](adr/0003-grdb-fuer-sqlite.md).
+
+## Mac-App
+
+Kleinste unterstützte Version ist macOS 14, festgelegt in `Package.swift` und in der `Info.plist`.
+
+- **Ein Weg:** Nur der Actor `DiaryFile` spricht mit dem `Store`. Er filtert Projekt, Text und offene Punkte mit `redact`, bevor er schreibt. Lesen, Gruppieren und Suchen laufen abseits des Main Threads.
+- **Neues von anderen Programmen:** Jede Sekunde fragt die App `changes(since:)` ab. Fehlt die letzte bekannte Änderung, wurde sie überholt oder der Inhalt ersetzt, etwa aus einem Backup, dann liest sie alles neu. Liegt unter dem Namen eine andere Datei, öffnet sie diese.
+- **Gleichzeitige Änderung:** Hat ein anderes Programm den Eintrag geändert oder gelöscht, während er im Formular stand, bleibt dessen Stand. Der eigene Text bleibt im Formular und wird mit dem nächsten „Sichern“ ein neuer Eintrag desselben Tages. Löschen trifft nur die Fassung, die zu sehen war.
+- **Fehler:** Ist die Datei weg oder nicht lesbar, zeigt die App eine Meldung mit „Erneut versuchen“. Sie legt für eine verschwundene Datei keinen leeren Ersatz an, solange sie läuft.
+- **Paket:** `scripts/app_bauen.py` baut `Tagebuch.app` und zeichnet das Icon aus `Theme.swift`. Die Kennung ist `io.github.dsactivi-2.quickwins-activi`.
 
 ## Abgleich
 
