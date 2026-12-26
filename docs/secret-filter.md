@@ -34,12 +34,11 @@ So bleiben Namen wie `sk-toggleable-2-content` stehen.
 
 **Anführungszeichen:** Um Name und Wert zählen neben `"`, `'` und `` ` `` auch „ “ ” ‟ « » und einfach ‚ ‘ ’ ‛ ‹ ›. In typografischen Zeichen verschwindet der Wert samt Zeichen: Aus `Passwort: „zwei Wörter“` wird `Passwort: [ENTFERNT]`. Als schließend gilt jedes Zeichen der gleichen Art (doppelt oder einfach), auf das weder Buchstabe noch Ziffer folgt. Text direkt dahinter ohne Leerzeichen gehört zum Wert.
 
-**Erwähnte Schlüsselblöcke:** Stehen zwischen `-----BEGIN PRIVATE KEY-----` und `-----END PRIVATE KEY-----` nur normale Wörter, verschwindet nur die Anfangszeile. Der Text bis zum Ende bleibt stehen und wird wie jeder andere gefiltert. Als normal gelten kleine, große und mit Großbuchstaben beginnende Wörter, reine Zahlen und Namen wie `SecretFilter`. Im Zweifel verschwindet der ganze Block samt Text, und zwar sobald eines davon zutrifft:
+**Erwähnte Schlüsselblöcke:** Steht zwischen `-----BEGIN PRIVATE KEY-----` und `-----END PRIVATE KEY-----` nur normaler Text, verschwindet nur die Anfangszeile. Der Text bis zum Ende bleibt stehen und wird wie jeder andere gefiltert. Sonst verschwindet der ganze Block samt Text. Normal ist der Text nur, wenn alles davon zutrifft:
 
-- ein anderer zusammenhängender Teil aus Buchstaben und Ziffern hat mindestens 8 Zeichen (`aB3dE6gH`, `a1b2c3d4`)
-- irgendein Teil hat mindestens 40 Zeichen
-- kürzere solche Teile (`PKCS8`, `SHA256`) ergeben zusammen mindestens 16 Zeichen oder nicht weniger als die normalen Wörter
-- auf 40 Buchstaben und Ziffern kommt kein Wort mit mindestens fünf Buchstaben
+- Er besteht aus kleinen, großen und mit einem Großbuchstaben beginnenden Wörtern unter 40 Zeichen und aus reinen Zahlen. `SecretFilter`, `PKCS8` und Commit-Hashes gehören nicht dazu.
+- `+`, `/`, `=`, `...` und `…` kommen nicht vor.
+- Jede Zeile mit Wörtern enthält ein durchgehend kleingeschriebenes Wort mit mindestens drei Buchstaben. Ab der zweiten Zeile sind es mindestens zwei Wörter.
 
 **Verschachtelte Zuweisungen:** Ein Wert ohne Anführungszeichen kann den nächsten Namen enthalten, etwa in `password: abc,api_key: …`, `secret = {apiKey: "…"}` oder mit ausgeschriebenem `\n` dazwischen. Der Filter sucht deshalb auch innerhalb eines gelöschten Werts weiter und entfernt den Wert des enthaltenen Namens mit.
 
@@ -54,7 +53,9 @@ Die Formate stammen aus den Regeln von Gitleaks v8.30.1 und den Seiten der Anbie
 - Werte nach einem Schalter ohne Anführungszeichen, die mit `-` beginnen, sie gelten als nächster Schalter
 - Name und Wert als zwei Argumente: `getenv("API_KEY", "…")`, `define('DB_PASSWORD', '…')`, `gh secret set NAME --body …`, `aws configure set aws_secret_access_key …`
 - Aufrufe, Listen und zusammengesetzte Werte: `Token("…")`, `let token: [String] = ["…"]`, `secret = {a: 1, value: "…"}`, `{"password":{"value":"…"}}`, der zweite Teil von `password = "a" + "…"`
-- ein geheimer Name in einem Wert, der selbst in den gleichen Anführungszeichen steht: `export TOKEN="$(PGPASSWORD="…" psql)"`, `DB_PASSWORD="${DB_PASSWORD:-"…"}"`. Ebenso, wenn ein schließendes Anführungszeichen fehlt: `password="abc, token="…"`, oder der äußere Wert direkt hinter dem inneren Trennzeichen endet und ein Satzzeichen folgt: `credentials="password="}…`
+- ein geheimer Name in einem Wert, der selbst in den gleichen Anführungszeichen steht: `export TOKEN="$(PGPASSWORD="…" psql)"`, `DB_PASSWORD="${DB_PASSWORD:-"…"}"`. Ebenso, wenn ein schließendes Anführungszeichen fehlt: `password="abc, token="…"`, oder der äußere Wert direkt hinter dem inneren Trennzeichen endet und ein Satzzeichen folgt: `credentials="password="}…`. Das gilt nur, wenn der äußere Name in üblicher Schreibweise dasteht. Bei `password.value`, `password-1`, `„Passwort“`, `API  Key` und `"--password" "…"` wird zuerst das innere Geheimnis entfernt, danach der äußere Wert
+- ein maskiertes Anführungszeichen hinter `:-`, wie in JSON: `${DB_PASSWORD:-\"…\"}`
+- der Rest eines gekürzten Schlüssels zwischen Anfangs- und Endzeile, wenn er wie normaler Text aussieht: ein einzelnes kleingeschriebenes Stück ohne Zeilenumbruch (`-----BEGIN PRIVATE KEY----- abcd -----END PRIVATE KEY-----`) oder ein Stück, das wie ein Wort geschrieben ist (`abcd`, `Abcd`, `ABCD`), neben normalem Text in derselben Zeile
 - typografische Anführungszeichen als Escape (`\u201e`, `&bdquo;`) und ein Doppelpunkt innerhalb der Anführungszeichen des Namens: `„Passwort:“ …`
 - ein Schalter in Anführungszeichen mit einem Wert ohne: `"--password" …`
 - Namen in runden, geschweiften oder spitzen Klammern: `(password)=…`, `{password}: …`, `<password>=…`. `$(PWD):/app` und `(token) => …` sind in Code zu häufig
@@ -97,9 +98,11 @@ Ebenso verschwindet das Wort nach `Authorization: Bearer`. In `secret = {label: 
 
 Fehlt das schließende Anführungszeichen, verschwindet der Rest der Zeile: Aus `Token: "offen und mehr` wird `Token: "[ENTFERNT]`. Bei `„` gilt das auch, wenn der Text mit `"` statt `“` endet. Folgt auf das schließende Zeichen direkt weiterer Text wie in `password='a'"b"` oder `password="a"b`, verschwindet ebenfalls der Rest der Zeile.
 
-Zwischen Anfang und Ende eines erwähnten Schlüsselblocks verschwindet auch normaler Text, wenn dort etwas steht, das zu einem Schlüssel gehören könnte, zum Beispiel ein Commit-Hash (Bedingung oben).
+Zwischen Anfang und Ende eines erwähnten Schlüsselblocks verschwindet auch normaler Text, sobald dort ein Commit-Hash, ein Pfad, ein Name wie `SecretFilter` oder eine Überschrift aus einem Wort steht (Bedingung oben).
 
-Legt ein Treffer immer wieder den nächsten frei, hört der Filter nach zwei Durchläufen auf, einzelne Werte zu ersetzen: Dann verschwindet die ganze Zeile, ab dem vierten Durchlauf der ganze Text. Sonst ließe sich die Laufzeit mit einem konstruierten Text beliebig strecken. In 3 Millionen Zufallstexten aus ungünstigen Bausteinen waren höchstens vier Durchläufe nötig, der letzte davon nur zur Kontrolle. Die Stufe „ganzer Text“ wurde dabei nie erreicht, sie ist nur eine Absicherung und hat keinen eigenen Test.
+Der Filter sucht zuerst nach den üblichen Schreibweisen, bis nichts mehr gefunden wird, danach nach den ungewöhnlichen (Liste im Code bei `isRare`). Findet er dabei etwas, beginnt er von vorn.
+
+Legt ein Treffer immer wieder den nächsten frei, hört jede der beiden Suchen nach zwei Durchläufen auf, einzelne Werte zu ersetzen: Dann verschwindet die ganze Zeile, ab ihrem vierten Durchlauf der ganze Text. Sonst ließe sich die Laufzeit mit einem konstruierten Text beliebig strecken. Vor der Trennung in zwei Suchen waren in 3 Millionen Zufallstexten aus ungünstigen Bausteinen höchstens vier Durchläufe nötig, der letzte davon nur zur Kontrolle. Die Stufe „ganzer Text“ wurde dabei nie erreicht, sie ist nur eine Absicherung und hat keinen eigenen Test.
 
 ## Neue Muster
 

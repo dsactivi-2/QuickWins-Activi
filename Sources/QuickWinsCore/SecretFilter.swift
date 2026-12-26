@@ -4,22 +4,32 @@
 /// Was erkannt wird und was nicht, steht in `docs/secret-filter.md`.
 public func redact(_ text: String) -> String {
     var bytes = Array(text.utf8)
-    var passes = 0
-    // Eine Ersetzung kann einen neuen Treffer freilegen. Wiederholt wird, bis nichts mehr gefunden wird,
-    // deshalb ändert zweimal filtern nichts. Übliche Texte brauchen höchstens drei Durchläufe. Mehr braucht nur
-    // eine Kette, in der jeder Treffer den nächsten freilegt: Dann verschwinden ganze Zeilen, zuletzt alles.
-    while redactOnce(&bytes, scope: passes < 2 ? .match : passes < 3 ? .line : .text) {
-        passes += 1
-    }
-    return passes > 0 ? String(decoding: bytes, as: UTF8.self) : text
+    var isChanged = false
+    var rarePasses = 0
+    // Ungewöhnliche Schreibweisen kommen erst dran, wenn die üblichen nichts mehr finden. Sonst verdeckt in
+    // `password.value="${DB_PASSWORD:-"…"}"` der äußere Name den inneren und dessen Wert bleibt stehen.
+    repeat {
+        var passes = 0
+        // Eine Ersetzung kann einen neuen Treffer freilegen. Wiederholt wird, bis nichts mehr gefunden wird,
+        // deshalb ändert zweimal filtern nichts. Übliche Texte brauchen höchstens drei Durchläufe. Mehr braucht
+        // nur eine Kette, in der jeder Treffer den nächsten freilegt: Dann verschwinden ganze Zeilen, zuletzt alles.
+        // Zuerst Adressen: Danach steht in `https://x-access-token:…@host` kein Name mehr, der den Host mitnimmt.
+        while redactOnce(&bytes, [Scanner.urlCredentials, Scanner.secrets], scope: Scope(passes)) {
+            passes += 1
+        }
+        isChanged = isChanged || passes > 0 || rarePasses > 0
+        rarePasses += 1
+    } while redactOnce(&bytes, [Scanner.rareSpellings], scope: Scope(rarePasses - 1))
+    return isChanged ? String(decoding: bytes, as: UTF8.self) : text
 }
 
 /// Von Hand geschrieben statt mit `NSRegularExpression`: ICU bricht bei zu tiefem Stapel ohne Fehlermeldung
 /// ab, dann bliebe der Rest ungefiltert.
-private func redactOnce(_ bytes: inout [UInt8], scope: Scope) -> Bool {
+private func redactOnce(
+    _ bytes: inout [UInt8], _ steps: [(Scanner) -> () -> [Range<Int>]], scope: Scope
+) -> Bool {
     var isChanged = false
-    // Zuerst Adressen: Danach steht in `https://x-access-token:…@host` kein Name mehr, der den Host mitnimmt.
-    for step in [Scanner.urlCredentials, Scanner.secrets] {
+    for step in steps {
         var ranges = bytes.withUnsafeBufferPointer { step(Scanner(bytes: $0))() }
         if ranges.isEmpty { continue }
         isChanged = true
@@ -45,7 +55,11 @@ private func redactOnce(_ bytes: inout [UInt8], scope: Scope) -> Bool {
     return isChanged
 }
 
-private enum Scope { case match, line, text }
+private enum Scope {
+    case match, line, text
+
+    init(_ passes: Int) { self = passes < 2 ? .match : passes < 3 ? .line : .text }
+}
 
 private func lines(of ranges: [Range<Int>], in bytes: [UInt8]) -> [Range<Int>] {
     var lines: [Range<Int>] = []
@@ -130,6 +144,9 @@ private struct Scanner {
     let count: Int
     let classes = classTable
     let cache = Cache()
+    /// Sucht nach ungewöhnlichen Schreibweisen: Werte wie „zwei Wörter“, `'a'"b"` und `ab"&c`, Namen wie
+    /// `password.value`, `password-1`, „Passwort“ und `API  Key`, dazu `"--password" "…"` und `Bearer\ …`.
+    var isRare = false
 
     /// Zuletzt gelesener Wert und Bearer-Text. Wer darin neu anfängt, endet an derselben Stelle.
     final class Cache {
@@ -147,6 +164,12 @@ private struct Scanner {
     func secrets() -> [Range<Int>] {
         [knownKeys(), headers(), options(), assignments()]
             .reduce(keyBlocks(), merged)
+    }
+
+    func rareSpellings() -> [Range<Int>] {
+        var scanner = self
+        scanner.isRare = true
+        return [scanner.options(), scanner.assignments()].reduce(scanner.headers(), merged)
     }
 
     private func merged(_ first: [Range<Int>], _ second: [Range<Int>]) -> [Range<Int>] {
@@ -213,53 +236,55 @@ extension Scanner {
         return i + 5
     }
 
-    /// Überwiegend Wörter und kaum Folgen, die auch aus einem Schlüssel stammen könnten. Im Zweifel `false`.
-    /// `SecretFilter` und `2026` gelten als normal, `aB3dE6gH` nicht. Ein zerstückelter Schlüssel fällt durch die
-    /// Summe der kurzen Teile auf oder weil lange kein Wort mit mindestens fünf Buchstaben kommt.
+    /// Nur Wörter in üblicher Schreibweise und Zahlen, in jeder Zeile mit Text auch ein kleingeschriebenes Wort.
+    /// Im Zweifel `false`, denn auch von einem gekürzten Schlüssel darf nichts stehen bleiben.
     private func isProse(_ range: Range<Int>) -> Bool {
-        var plain = 0
-        var odd = 0
-        var sinceWord = 0
         var i = range.lowerBound
+        var isFirstLine = true
+        var words = 0
+        var hasLowerWord = false
+        var isText = false
         while i < range.upperBound {
-            if let next = lineBreakEnd(at: i) ?? ansiEnd(from: i) {
+            if let next = lineBreakEnd(at: i) {
+                // Ein einzelnes Wort in einer eigenen Zeile kann die letzte Zeile eines Schlüssels sein.
+                if words > 0, !hasLowerWord || (words == 1 && !isFirstLine) { return false }
+                isFirstLine = false
+                words = 0
+                hasLowerWord = false
                 i = next
                 continue
             }
-            let start = i
-            var seen: UInt8 = 0
-            var isOdd = false
-            while i < range.upperBound, classes[Int(bytes[i])] & alphanumerics != 0 {
-                // Ein Teil aus Großbuchstaben, danach Kleinbuchstaben, danach Ziffern.
-                let part = i
-                while i < range.upperBound, classes[Int(bytes[i])] == 4 { i += 1 }
-                let lower = i
-                while i < range.upperBound, classes[Int(bytes[i])] == 2 { i += 1 }
-                if lower > part, i > lower, lower - part > 1 || i - lower == 1 { isOdd = true }
-                // Nach `Secret` darf `Filter` folgen, aber weder `Fi` noch `FIL`.
-                if part > start, i > part, lower - part != 1 || i - lower < 3 { isOdd = true }
-                if i > part { seen |= letters }
-                let digits = i
-                while i < range.upperBound, classes[Int(bytes[i])] == 1 { i += 1 }
-                if i > digits { seen |= 1 }
-            }
-            let length = i - start
-            if length == 0 {
-                i += 1
+            if let next = ansiEnd(from: i) {
+                i = next
                 continue
             }
-            if seen == alphanumerics { isOdd = true }
-            if length >= 40 || (isOdd && length >= 8) { return false }
-            if isOdd {
-                odd += length
-            } else if length > 2 {
-                plain += length
+            // Zeichen aus Base64 und Auslassungen
+            if "+/=".utf8.contains(bytes[i]) || has("...", at: i) || has("…", at: i) {
+                return false
             }
-            let isWord = !isOdd && length >= 5 && seen == letters && classes[Int(bytes[i - 1])] == 2
-            sinceWord = isWord ? 0 : sinceWord + length
-            if sinceWord >= 40 { return false }
+            let start = i
+            while i < range.upperBound, classes[Int(bytes[i])] == 4 { i += 1 }
+            let lower = i
+            while i < range.upperBound, classes[Int(bytes[i])] == 2 { i += 1 }
+            if i > start {
+                if lower - start > 1, i > lower { return false }
+                words += 1
+                if lower == start, i - start >= 3 {
+                    hasLowerWord = true
+                    isText = true
+                }
+            } else {
+                while i < range.upperBound, classes[Int(bytes[i])] == 1 { i += 1 }
+            }
+            if i == start {
+                i += 1
+            } else if i - start >= 40
+                || (i < range.upperBound && classes[Int(bytes[i])] & alphanumerics != 0)
+            {
+                return false
+            }
         }
-        return odd < 16 && odd < plain
+        return isText && (words == 0 || hasLowerWord)
     }
 
     private func keyBodyEnd(from start: Int, limit: Int) -> Int {
@@ -660,7 +685,7 @@ extension Scanner {
         var i = start
         while i < count {
             let kind = classes[Int(bytes[i])]
-            if let quote = typographicQuote(at: i) {
+            if isRare, let quote = typographicQuote(at: i) {
                 i = quote.end
                 continue
             }
@@ -711,7 +736,7 @@ extension Scanner {
     }
 
     private func openingQuoteEnd(from i: Int) -> Int {
-        if let quote = typographicQuote(at: i) { return quote.end }
+        if isRare, let quote = typographicQuote(at: i) { return quote.end }
         let end = backslashesEnd(from: i)
         return end < count && classes[Int(bytes[end])] & quotes != 0 ? end + 1 : i
     }
@@ -750,11 +775,11 @@ extension Scanner {
     private func optionValueStart(from end: Int) -> Int? {
         var i = gapEnd(from: end)
         let quote = backslashesEnd(from: end)
-        let typographic = typographicQuote(at: quote)?.end
+        let typographic = isRare ? typographicQuote(at: quote)?.end : nil
         if quote < count, bytes[quote] == "\"" || bytes[quote] == "'" || typographic != nil {
             let close = typographic ?? quote + 1
             i = gapEnd(from: close)
-            guard i < count, bytes[i] == "," || i > close else { return nil }
+            guard i < count, bytes[i] == "," || (isRare && i > close) else { return nil }
             if bytes[i] == "," { i = gapEnd(from: i + 1) }
             let content = openingQuoteEnd(from: i)
             return content > i && content < count && bytes[content] != "-" ? i : nil
@@ -860,7 +885,8 @@ extension Scanner {
                 end -= 1
             } else if end > 1, byte == 0xA0, bytes[end - 2] == 0xC2 {
                 end -= 2
-            } else if let start = typographicQuoteStart(before: end) ?? zeroWidthStart(before: end)
+            } else if isRare,
+                let start = typographicQuoteStart(before: end) ?? zeroWidthStart(before: end)
             {
                 end = start
             } else if byte == "]" {
@@ -885,7 +911,7 @@ extension Scanner {
 
     private func secretName(endingAt end: Int, isEquals: Bool, value: Int) -> Bool {
         // `password.value`
-        let end = endsIgnoringCase(".value", at: end) ? end - 6 : end
+        let end = isRare && endsIgnoringCase(".value", at: end) ? end - 6 : end
         if secretWord(endingAt: end, isEquals: isEquals, value: value) { return true }
         // Zusätze nach einem Unterstrich: `SECRET_KEY_BASE`, aber nicht `token_count`.
         var start = end
@@ -913,7 +939,7 @@ extension Scanner {
         let number = end
         while end > 0, classes[Int(bytes[end - 1])] & 1 != 0 { end -= 1 }
         // `password-1`
-        if end < number, end > 0, bytes[end - 1] == "-" { end -= 1 }
+        if isRare, end < number, end > 0, bytes[end - 1] == "-" { end -= 1 }
         guard end > 1 else { return false }
         func hasAny(_ words: [StaticString]) -> Bool {
             for word in words where endsIgnoringCase(word, at: end) { return true }
@@ -980,7 +1006,10 @@ extension Scanner {
 
     private func separatedEnd(_ end: Int) -> Int {
         var end = end
-        while end > 0, "_-. ".utf8.contains(bytes[end - 1]) { end -= 1 }
+        while end > 0, "_-. ".utf8.contains(bytes[end - 1]) {
+            end -= 1
+            if !isRare { break }
+        }
         return end
     }
 
@@ -1063,7 +1092,9 @@ extension Scanner {
                 // In der Shell gehört auch `"b"` oder `b` in `'a'"b"` und `'a'b` zum Wert. Das öffnende Zeichen
                 // bleibt ohne Gegenstück stehen, deshalb verschwindet im nächsten Durchlauf der Rest der Zeile.
                 let next = close + 1
-                if quote == i, next < count, classes[Int(bytes[next])] & (quotes | wordBytes) != 0 {
+                if isRare, quote == i, next < count,
+                    classes[Int(bytes[next])] & (quotes | wordBytes) != 0
+                {
                     let end = valueEnd(from: next)
                     if end > next { return (content..<end, end, close) }
                 }
@@ -1075,8 +1106,16 @@ extension Scanner {
             return lineEnd > content
                 ? (content..<lineEnd, lineEnd, lineEnd) : (nil, content, content)
         }
-        // Der Wert in typografischen Anführungszeichen verschwindet samt Zeichen und direkt folgendem Text.
-        let end = max(valueEnd(from: i), typographicEnd(from: i))
+        var end = valueEnd(from: i)
+        if let quote = typographicQuote(at: i) {
+            let quotedEnd = typographicEnd(from: i)
+            // Reicht der Text weiter als bis zum Leerraum, bleibt zuerst das öffnende Zeichen stehen. So findet
+            // die Suche nach ungewöhnlichen Schreibweisen auch den Rest.
+            if !isRare, quotedEnd > end {
+                return (end > quote.end ? quote.end..<end : nil, end, i)
+            }
+            end = max(end, quotedEnd)
+        }
         if end == i { return (nil, i, i) }
         if let next = literalEnd(i..<end) { return (nil, next, next) }
         return (i..<end, end, i)
@@ -1177,7 +1216,7 @@ extension Scanner {
                 let next = i + 1
                 if next >= count || spaceLength(at: next) > 0
                     || (classes[Int(bytes[next])] & (quotes | punctuation) != 0
-                        && bytes[next] != "&")
+                        && !(isRare && bytes[next] == "&"))
                     || bytes[next] == "\\" || isParameter(at: next)
                 {
                     return i
@@ -1338,9 +1377,9 @@ extension Scanner {
             let length = spaceLength(at: i)
             if length > 0 {
                 i += length
-            } else if has("\\ ", at: i) {
+            } else if isRare, has("\\ ", at: i) {
                 i += 2
-            } else if has("\\\\ ", at: i) {
+            } else if isRare, has("\\\\ ", at: i) {
                 i += 3
             } else if let end = ansiEnd(from: i) {
                 i = end

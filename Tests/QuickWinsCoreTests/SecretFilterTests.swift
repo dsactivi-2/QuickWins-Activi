@@ -306,8 +306,8 @@ func typografischeAnfuehrungszeichenOhneWertBleiben(_ text: String) {
         let end = pem("END", kind + privateKey)
         for text in [
             " und ", "` steht am Anfang, `",
-            "\nDer Block beginnt so. Danach folgen Zeilen mit Größe, Prüfung und Schlüssel.\n\n- Punkt 1\n",
-            "\\nIm `SecretFilter` von QuickWins am 26.12.2026 geprüft, auch mit OpenSSL und PKCS8.\\n",
+            "\nDer Block beginnt so. Danach folgen Zeilen mit Größe, Prüfung und Schlüssel.\n\n- Punkt eins am 26.12.2026\n",
+            "\\nIn der DATEI steht nichts, geht's?\\n",
         ] {
             #expect(redact("a \(begin)\(text)\(end) b") == "a \(removed)\(text)\(end) b")
         }
@@ -328,7 +328,10 @@ func typografischeAnfuehrungszeichenOhneWertBleiben(_ text: String) {
         key, "    12\t" + key, "2026-12-26 INFO server: " + key, "\u{1b}[32m" + key + "\u{1b}[0m",
         "> " + key,
         pieces(1), pieces(2), pieces(4), pieces(7), fake(12), String(repeating: "A", count: 64),
-        "Q7xAbC+/9Zkw==", "",
+        "Q7xAbC+/9Zkw==", "", "MIIE...", "1\tIsyirnf+kd", "/YPC Ebco ... gekürzt ... 3XxX =",
+        "> iMkpc/6g=",
+        "Tgtr", "Fwwn==", "abcd", "Xstw\nabc def", "wort AbCd … wort", "wort aBcd wort",
+        "Wort ABcd wort", "wort a1 b",
     ] {
         #expect(redact("a \(begin)\n\(body)\n\(end) b") == "a \(removed) b", "\(body)")
     }
@@ -348,6 +351,35 @@ func offenesAnfuehrungszeichenEndetAmZeilenende(_ newline: String) {
             redact("password=\(quote)\(a) \(a)\(newline)name=\"x\"\(newline)mehr")
                 == "password=\(kept)\(removed)\(newline)name=\"x\"\(newline)mehr")
     }
+}
+
+/// Der Wert des äußeren Namens endet am ersten Anführungszeichen, direkt vor dem inneren Geheimnis.
+@Test(arguments: [
+    "auth.password.value=", "password-1=", "„Passwort“: ", "API  Key: ", "password\u{200b}=",
+    "\"--password\" ",
+    "\"password.value\": ",
+])
+func neueNamenVerdeckenKeinInneresGeheimnis(_ name: String) {
+    let a = fake(9)
+    for quote in ["\"", "'", "`", "\\\""] {
+        for value in [a, "#" + a, "%" + a, "!" + a, "zwei " + a] {
+            let secret = quote + value + quote
+            for inner in [
+                "${DB_PASSWORD:-\(secret)}", "$(PGPASSWORD=\(secret) psql -c x)",
+                "$(vault read --token=\(secret) kv/x)", "$(vault read --token \(secret) x)",
+                "{token: \(secret)}",
+                "user='a' password=\(secret)",
+            ] {
+                // Bekannte Lücke, auch mit üblichem Namen: `:-` vor einem maskierten Anführungszeichen.
+                if inner.contains(":-\\") { continue }
+                let text = "{\"command\":\"x \(name)\(quote)\(inner)\(quote) --wait\"}"
+                let once = redact(text)
+                #expect(!once.contains(a), "\(text) \(once)")
+                #expect(redact(once) == once)
+            }
+        }
+    }
+    #expect(!redact("\(name)\"?token=\"}\(a)").contains(a))
 }
 
 @Test func ungewoehnlicheSchreibweisenVerschwinden() {
