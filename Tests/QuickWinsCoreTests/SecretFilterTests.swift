@@ -28,9 +28,25 @@ private func cpuTime(_ work: () -> Void) -> Duration {
     return now() - start
 }
 
-/// Für bis zu 1 MB. Gebraucht wurden auf einem schnellen Mac unter 0,5 s, auf der CI nach der Wanduhr höchstens 2,1 s.
-/// Wächst die Zeit quadratisch, sind es schon auf dem schnellen Mac mehr als 10 s.
-private let linearLimit = Duration.seconds(5)
+/// Filtert `text` mit 250 KB und 1 MB und prüft, dass die Rechenzeit mit der Länge wächst, nicht mit ihrem Quadrat.
+/// Liefert das Ergebnis für 1 MB.
+private func redactInLinearTime(_ name: String, _ text: (_ bytes: Int) -> String) -> String {
+    var result = ""
+    func time(_ bytes: Int) -> Double {
+        let input = text(bytes)
+        return cpuTime { result = redact(input) } / .seconds(1)
+    }
+    // Störungen verlängern eine Messung nur, deshalb zählt jeweils die kürzeste. Wächst die Zeit wirklich
+    // quadratisch, ist jede Messung der großen Eingabe zu lang.
+    let small = (0..<3).map { _ in time(250_000) }.min()!
+    var large = time(1_000_000)
+    for _ in 0..<2 where large / small >= 6 && large < 5 { large = min(large, time(1_000_000)) }
+    print("ZEIT", large, "VERHÄLTNIS", large / small, name)
+    // Linear ergibt etwa 4, quadratisch bis 16. Schon Umkopieren je Treffer kam in der Probe über 9.
+    #expect(large / small < 6, "\(name): \(small) s und \(large) s")
+    #expect(large < 5, "\(name)")
+    return result
+}
 
 private let privateKey = "PRIVATE" + " KEY"
 
@@ -490,11 +506,11 @@ func schalterOhneWertBleiben(_ text: String) {
 /// Der Treffer am Ende darf nicht je Wiederholung nur ein weiteres Glied der Kette freilegen.
 @Test(arguments: ["://", ":\\/\\/"])
 func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
-    let text = String(repeating: part, count: 1_000_000 / part.utf8.count)
-    var result = ""
-    let time = cpuTime { result = redact(text + "u:" + fake(9) + "@h") }
-    #expect(time < linearLimit)
-    #expect(result == text + removed + "@h")
+    func text(_ bytes: Int) -> String {
+        String(repeating: part, count: bytes / part.utf8.count)
+    }
+    let result = redactInLinearTime(part) { text($0) + "u:" + fake(9) + "@h" }
+    #expect(result == text(1_000_000) + removed + "@h")
 }
 
 /// Konstruierte Ketten, in denen jeder Treffer den nächsten freilegt, kosten höchstens die ganze Zeile.
@@ -505,9 +521,7 @@ func ketteVonAdressenBrauchtKeineWiederholungen(_ part: String) {
     }
     let text = "Vorher\nAnfang " + chain(200) + " Ende\nNachher"
     #expect(redact(text) == "Vorher\n\(removed)\nNachher")
-    var once = ""
-    let time = cpuTime { once = redact(chain(10_000)) }
-    #expect(time < linearLimit)
+    let once = redactInLinearTime("Kette") { chain($0 / 100) }
     #expect(redact(once) == once)
 }
 
@@ -756,12 +770,11 @@ func einMegabyteBrauchtNurLineareZeit(_ part: String) {
         ? ["", "password=\"", "db://u:", pem("BEGIN", privateKey)]
         : [part == "null | " ? "token: " : ""]
     for prefix in openings {
-        let text = prefix + String(repeating: part, count: 1_000_000 / part.utf8.count)
         let secret = "ghp" + "_" + fake(36)
-        var result = ""
-        let time = cpuTime { result = redact(text + "\n" + secret) }
-        #expect(time < linearLimit, "\(prefix) \(part): \(time)")
-        #expect(!result.contains(secret), "\(prefix) \(part)")
-        print("ZEIT", time, prefix.debugDescription, part.debugDescription)
+        let name = prefix.debugDescription + " " + part.debugDescription
+        let result = redactInLinearTime(name) {
+            prefix + String(repeating: part, count: $0 / part.utf8.count) + "\n" + secret
+        }
+        #expect(!result.contains(secret), "\(name)")
     }
 }

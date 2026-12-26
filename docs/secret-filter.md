@@ -76,4 +76,6 @@ Legt ein Treffer immer wieder den nächsten frei, hört der Filter nach zwei Dur
 
 ## Neue Muster
 
-Jedes Muster braucht einen Test mit künstlichem Wert und einen mit ähnlichem harmlosem Text. Testwerte entstehen erst im Test, sonst schlägt Gitleaks an. Neue ungünstige Eingaben gehören in den Zeittest (1 MB unter 5 Sekunden Rechenzeit).
+Jedes Muster braucht einen Test mit künstlichem Wert und einen mit ähnlichem harmlosem Text. Testwerte entstehen erst im Test, sonst schlägt Gitleaks an. Neue ungünstige Eingaben gehören in den Zeittest `einMegabyteBrauchtNurLineareZeit`.
+
+Ziel auf dem Mac ist 1 MB in unter 2 Sekunden, gemessen am 26.12.2026 im Debug-Build: höchstens 0,5 Sekunden. Der Test sichert das lineare Wachstum: 1 MB darf höchstens sechsmal so viel Rechenzeit brauchen wie 250 KB (linear etwa 4, quadratisch bis 16). Die 5 Sekunden darin sind nur eine Obergrenze.
