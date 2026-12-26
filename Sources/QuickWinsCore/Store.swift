@@ -6,6 +6,12 @@ public enum StoreError: LocalizedError, Equatable {
     case notFound(UUID)
     case missingLinkTarget(String)
     case foreignDatabase(String)
+    case noDiary(String)
+    case emptyFile(String)
+    case damaged(String)
+    case sameFile(String)
+    case fileExists(String)
+    case fileAccess(String, reason: String)
 
     public var errorDescription: String? {
         switch self {
@@ -19,6 +25,18 @@ public enum StoreError: LocalizedError, Equatable {
         case .foreignDatabase(let path):
             "\(path) ist kein Tagebuch von QuickWins, sondern eine andere SQLite-Datei. "
                 + "QuickWins hat nichts daran geändert."
+        case .noDiary(let path):
+            "Es gibt noch kein Tagebuch unter \(path)."
+        case .emptyFile(let path):
+            "\(path) ist leer und keine Sicherung. QuickWins hat nichts geändert."
+        case .damaged(let path):
+            "\(path) ist beschädigt oder kein Tagebuch von QuickWins. QuickWins hat nichts geändert."
+        case .sameFile(let path):
+            "\(path) ist das Tagebuch selbst. Bitte eine Sicherung angeben."
+        case .fileExists(let path):
+            "\(path) gibt es schon. Bitte einen anderen Namen wählen, QuickWins überschreibt nichts."
+        case .fileAccess(let path, let reason):
+            "\(path) lässt sich nicht lesen oder schreiben: \(reason)"
         }
     }
 }
@@ -34,7 +52,7 @@ public struct Store: Sendable {
     private static let schemaVersion = 1
     /// Kennung im Dateikopf, "QWIN" in ASCII. Bleibt für immer gleich.
     private static let applicationID = 0x5157_494E
-    private let database: DatabaseQueue
+    let database: DatabaseQueue
 
     public init(url: URL) throws {
         try FileManager.default.createDirectory(
@@ -182,18 +200,11 @@ public struct Store: Sendable {
 
     /// Läuft in einer Schreibtransaktion, damit nur ein Prozess das Schema anlegt.
     private static func migrate(_ db: Database, path: String) throws {
-        let identifier = try Int.fetchOne(db, sql: "PRAGMA application_id")!
-        let version = try Int.fetchOne(db, sql: "PRAGMA user_version")!
-        let objects = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sqlite_master")!
-        let hasIdentifier = identifier == applicationID
-        if hasIdentifier, version > schemaVersion { throw StoreError.newerSchema(version) }
-        let isEmpty = version == 0 && objects == 0 && (identifier == 0 || hasIdentifier)
-        let isDiary = try hasIdentifier && version == schemaVersion && db.tableExists("entry")
-        guard isEmpty || isDiary else { throw StoreError.foreignDatabase(path) }
+        let isDiary = try isDiary(db, path: path)
         // Erst hier: An abgelehnten Dateien ändert QuickWins weder Inhalt noch Rechte. SQLite selbst
         // kann beim Öffnen nach einem Absturz aufräumen und dabei Datei und Nebendateien ändern.
         try restrictPermissions(path)
-        guard isEmpty else { return }
+        guard !isDiary else { return }
         try db.execute(
             sql: """
                 CREATE TABLE entry (
@@ -213,6 +224,34 @@ public struct Store: Sendable {
                 PRAGMA application_id = \(applicationID);
                 PRAGMA user_version = \(schemaVersion);
                 """)
+    }
+
+    /// - Returns: `false` bei einer leeren Datenbank
+    /// - Throws: `StoreError`, wenn die Datei fremd ist oder aus einer neueren Version stammt
+    private static func isDiary(_ db: Database, path: String) throws -> Bool {
+        let identifier = try Int.fetchOne(db, sql: "PRAGMA application_id")!
+        let version = try Int.fetchOne(db, sql: "PRAGMA user_version")!
+        let objects = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sqlite_master")!
+        let hasIdentifier = identifier == applicationID
+        if hasIdentifier, version > schemaVersion { throw StoreError.newerSchema(version) }
+        let isEmpty = version == 0 && objects == 0 && (identifier == 0 || hasIdentifier)
+        let isDiary = try hasIdentifier && version == schemaVersion && db.tableExists("entry")
+        guard isEmpty || isDiary else { throw StoreError.foreignDatabase(path) }
+        return isDiary
+    }
+
+    /// Prüft Kennung, Schemaversion und jede Seite der Datei und liest jeden Eintrag einmal.
+    static func verify(_ db: Database, path: String) throws {
+        guard try isDiary(db, path: path) else { throw StoreError.emptyFile(path) }
+        guard try String.fetchOne(db, sql: "PRAGMA integrity_check(1)") == "ok" else {
+            throw StoreError.damaged(path)
+        }
+        do {
+            let rows = try Row.fetchCursor(db)
+            while try rows.next() != nil {}
+        } catch {
+            throw StoreError.damaged(path)
+        }
     }
 }
 

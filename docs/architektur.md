@@ -1,6 +1,6 @@
 # Architektur
 
-Zielbild. Fertig sind bisher das gemeinsame Modell, der Speicher, der Leser für Claude Code und das [Design](design.md) von App und Dashboard mit Beispieldaten, der Rest entsteht über die Issues.
+Zielbild. Fertig sind bisher das gemeinsame Modell, der Speicher, der Leser für Claude Code, Sichern und Export über die Kommandozeile und das [Design](design.md) von App und Dashboard mit Beispieldaten, der Rest entsteht über die Issues.
 
 ```mermaid
 flowchart LR
@@ -57,6 +57,17 @@ Je Programm gibt es eine Umsetzung von `TranscriptReader`. Sie liefert eine `Ses
 - **Schema:** Ein Tagebuch trägt in `PRAGMA application_id` die feste Kennung `0x5157494E` („QWIN“), die Version steht in `PRAGMA user_version`. `Store` öffnet Dateien mit Kennung, aktueller Version und Tabelle `entry`, eine leere Datei wird zum neuen Tagebuch. Alles andere, auch Dateien mit der Kennung, aber fremdem Inhalt, lehnt `Store` als fremd ab; eine Datei mit der Kennung und neuerer Version meldet eine neuere Version. Wer `Source` erweitert, erhöht die Schemaversion, weil ältere Programme die neue Quelle sonst nicht lesen können.
 
 Die Wahl von GRDB und dem Journal begründet [ADR 0003](adr/0003-grdb-fuer-sqlite.md).
+
+## Sichern, Wiederherstellen, Export
+
+Das Tagebuch liegt am Ort aus `QUICKWINS_DB`, sonst unter `~/Library/Application Support/quickwins-activi/tagebuch.sqlite` (macOS) oder `$XDG_DATA_HOME/quickwins-activi/tagebuch.sqlite` (Linux, ohne die Variable `~/.local/share`).
+
+- **`quickwins backup <datei>`** kopiert mit der Online-Sicherung von SQLite und prüft die Kopie. Andere Programme dürfen dabei schreiben. Die Sicherung ist wieder ein Tagebuch und enthält alles, auch Markierungen gelöschter Einträge und Änderungsnummern.
+- **`quickwins restore <datei>`** prüft zuerst Kennung, Schemaversion, alle Seiten (`integrity_check`) und jeden Eintrag. Dann sichert es das vorhandene Tagebuch daneben als `<name>-vor-restore-<zeit>.sqlite` und ersetzt den Inhalt in einer Transaktion. Schreibende Programme warten so lange und arbeiten danach mit dem wiederhergestellten Stand weiter. Bricht es ab, stellt SQLite beim nächsten Öffnen den alten Stand her. Fremde SQLite-Dateien und Tagebücher aus einer neueren Version ersetzt es nicht.
+- **Beschädigtes Tagebuch:** Kann SQLite es nicht öffnen, kopiert `restore` die Bytes samt Nebendateien und tauscht danach die Datei aus. Programme, die sie noch offen haben, müssen dann neu starten.
+- **`quickwins export <datei>`** schreibt je nach Endung JSON (`.json`) oder Markdown (`.md`), neueste Einträge zuerst. Gelöschte Einträge fehlen, sie haben keinen Inhalt mehr. JSON nutzt die Feldnamen von `Entry` und Zeiten in UTC mit Millisekunden, `sessionID` fehlt bei Einträgen ohne Sitzung.
+
+Neue Dateien haben von Anfang an 0600. `backup` und `export` überschreiben nichts und folgen keinem Symlink. QuickWins löscht die Kopien `-vor-restore-` nie: Sie können Einträge enthalten, die du später gelöscht hast.
 
 ## Abgleich
 

@@ -6,6 +6,16 @@ Arbeitstagebuch, das sich aus Sitzungen mit Claude Code, Codex, Hermes und Pi se
 
 `swift run QuickWinsApp` öffnet das Beispiel-Tagebuch auf dem Mac. Die Dashboard-Vorlage liegt unter `Sources/QuickWinsServer/Dashboard/`, `index.html` lässt sich direkt im Browser öffnen.
 
+## Sichern und Wiederherstellen
+
+```sh
+swift run quickwins backup ~/Documents/tagebuch-sicherung.sqlite
+swift run quickwins restore ~/Documents/tagebuch-sicherung.sqlite
+swift run quickwins export ~/Documents/tagebuch.md
+```
+
+`restore` sichert das vorhandene Tagebuch, bevor es ersetzt wird. Einzelheiten stehen in der [Architektur](docs/architektur.md#sichern-wiederherstellen-export).
+
 ## Main-Schutz einschalten
 
 Auf dem Mac, im Projektordner. Gebraucht werden `git`, [`gh`](https://cli.github.com) und Claude Code.

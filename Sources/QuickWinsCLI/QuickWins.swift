@@ -8,6 +8,10 @@ struct QuickWins: AsyncParsableCommand {
         commandName: "quickwins",
         abstract: "Arbeitstagebuch, das sich aus Agenten-Sitzungen füllt.",
         version: quickWinsVersion,
-        subcommands: []
+        subcommands: [
+            Backup.self,
+            Restore.self,
+            Export.self,
+        ]
     )
 }
