@@ -212,6 +212,28 @@ private let token = "ghp_" + String(repeating: "a1B2", count: 9)
     }
 }
 
+@Test func ungefilterteEintraegeGehenGefiltertHinaus() throws {
+    let server = try RunningServer()
+    let store = try Store(url: server.diary)
+    // Der zweite Schlüssel liegt auf der Kürzungsgrenze: Erst gekürzt wäre er nicht mehr erkennbar.
+    for before in ["wort ", "wort " + String(repeating: "x", count: 3_984) + " "] {
+        try store.upsert(
+            Entry(
+                source: .manual, project: "p \(token)", summary: before + token,
+                openItems: before + token))
+    }
+    for (tool, arguments) in [
+        ("diary_list", [:]), ("diary_search", ["query": "wort"]),
+        ("diary_search", ["query": token]),
+        ("diary_list", ["project": "p \(token)"]),
+    ] {
+        let answer = try server.call(tool, arguments)
+        #expect(!answer.failed)
+        #expect(!answer.text.contains("ghp_"))
+        #expect(answer.text.components(separatedBy: "p [ENTFERNT]").count == 3)
+    }
+}
+
 @Test func agentSchreibtNurNeuesUnterDerEingerichtetenQuelle() throws {
     let server = try RunningServer(source: "pi")
     let store = try Store(url: server.diary)
@@ -461,5 +483,30 @@ func nachrichtenOhneAntwortVerzoegernDasEndeNicht(line: String) throws {
     let start = ContinuousClock.now
     #expect(try server.finish() == 0)
     #expect(start.duration(to: .now) < .seconds(4))
+    #expect(try server.logText() == "")
+}
+
+@Test func ungueltigeFehlermeldungKostetKeineAnfrage() throws {
+    let server = try RunningServer()
+    for _ in 1...6 {
+        try server.write(#"{"jsonrpc":"2.0","id":3,"error":5}"#)
+        #expect(try server.readMessage()?["error"] != nil)
+    }
+    for number in 1...5 {
+        try server.send([
+            "jsonrpc": "2.0", "id": 10 + number, "method": "tools/call",
+            "params": ["name": "diary_add", "arguments": ["summary": "neu \(number)"]],
+        ])
+    }
+    // Die große Antwort passt nicht in die Pipe. Vor dem Lesen kann der Server nicht fertig sein,
+    // ein zu früh beendeter fällt deshalb in jedem Lauf auf.
+    try requestLargeAnswers(server, count: 1)
+    Thread.sleep(forTimeInterval: 0.5)
+    var seen: [Int] = []
+    while let message = try server.readMessage() {
+        seen.append(try #require(message["id"] as? Int))
+    }
+    #expect(seen.sorted() == [1, 11, 12, 13, 14, 15])
+    #expect(try Store(url: server.diary).list(text: "neu ").count == 5)
     #expect(try server.logText() == "")
 }

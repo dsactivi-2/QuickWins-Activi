@@ -347,9 +347,11 @@ private struct Output: Encodable {
         createdAt = entry.createdAt.formatted(
             Date.ISO8601FormatStyle(timeZoneSeparator: .colon, timeZone: .current))
         source = entry.source
-        project = shorten(entry.project)
-        summary = shorten(entry.summary)
-        openItems = shorten(entry.openItems)
+        // Auch beim Lesen: Ältere oder anders entstandene Einträge können ungefiltert sein. Erst
+        // filtern, dann kürzen, ein abgeschnittener Schlüssel wäre nicht mehr erkennbar.
+        project = shorten(redact(entry.project))
+        summary = shorten(redact(entry.summary))
+        openItems = shorten(redact(entry.openItems))
     }
 }
 
@@ -440,11 +442,12 @@ private actor OrderedTransport: Transport {
     }
 
     /// Meldungen und Antworten des Programms. Eine `id`, die weder Text noch ganze Zahl ist,
-    /// übersieht das SDK und behandelt die Anfrage als Meldung.
+    /// übersieht das SDK und behandelt die Anfrage als Meldung. Antworten mit `error` zählen nicht dazu:
+    /// Auf ungültige antwortet das SDK, und zu lange warten ist besser als eine Anfrage zu verlieren.
     private static func isSilent(_ value: Value) -> Bool {
         guard let fields = value.objectValue, fields["jsonrpc"] == "2.0" else { return false }
         switch fields["id"] {
-        case .string, .data, .int, .null: return fields["result"] != nil || fields["error"] != nil
+        case .string, .data, .int, .null: return fields["result"] != nil
         default: return fields["method"]?.stringValue != nil
         }
     }

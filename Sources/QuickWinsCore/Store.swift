@@ -160,6 +160,7 @@ public struct Store: Sendable {
         limit: Int, after: Page.Position? = nil, createdIn: Range<Date>? = nil,
         project: String? = nil, source: Source? = nil, text: String? = nil
     ) throws -> Page {
+        precondition(limit > 0)
         var request = Self.request(createdIn: createdIn, project: project, source: source)
             .order(Column("createdAt").desc, Column("id").desc)
         if let after {
