@@ -28,7 +28,7 @@ private func cpuTime(_ work: () -> Void) -> Duration {
     return now() - start
 }
 
-/// Filtert `text` mit 250 KB und 1 MB und prüft, dass die Rechenzeit mit der Länge wächst, nicht mit ihrem Quadrat.
+/// Filtert `text` mit 62,5 KB und 1 MB und prüft, dass die Rechenzeit mit der Länge wächst, nicht mit ihrem Quadrat.
 /// Liefert das Ergebnis für 1 MB.
 private func redactInLinearTime(_ name: String, _ text: (_ bytes: Int) -> String) -> String {
     var result = ""
@@ -36,14 +36,17 @@ private func redactInLinearTime(_ name: String, _ text: (_ bytes: Int) -> String
         let input = text(bytes)
         return cpuTime { result = redact(input) } / .seconds(1)
     }
-    // Störungen verlängern eine Messung nur, deshalb zählt jeweils die kürzeste. Wächst die Zeit wirklich
-    // quadratisch, ist jede Messung der großen Eingabe zu lang.
-    let small = (0..<3).map { _ in time(250_000) }.min()!
-    var large = time(1_000_000)
-    for _ in 0..<2 where large / small >= 6 && large < 5 { large = min(large, time(1_000_000)) }
-    print("ZEIT", large, "VERHÄLTNIS", large / small, name)
-    // Linear ergibt etwa 4, quadratisch bis 16. Schon Umkopieren je Treffer kam in der Probe über 9.
-    #expect(large / small < 6, "\(name): \(small) s und \(large) s")
+    let small = (0..<5).map { _ in time(62_500) }.sorted()[2]
+    var times = [time(1_000_000)]
+    // Störungen verlängern eine Messung nur, deshalb zählt die kürzeste. Wächst die Zeit wirklich quadratisch,
+    // ist jede zu lang.
+    while times.min()! / small >= 32, times.min()! < 5, times.count < 3 {
+        times.append(time(1_000_000))
+    }
+    let large = times.min()!
+    print("ZEIT", large, "VERHÄLTNIS", large / small, "MESSUNGEN", times.count, name)
+    // Linear ergibt etwa 16, quadratisch bis 256. Der Abstand zu 32 fängt Schwankungen der CI ab.
+    #expect(large / small < 32, "\(name): \(small) s und \(times) s")
     #expect(large < 5, "\(name)")
     return result
 }
