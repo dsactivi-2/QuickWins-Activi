@@ -34,6 +34,11 @@ let package = Package(
             resources: [.copy("Fixtures")],
             swiftSettings: strict
         ),
+        .testTarget(
+            name: "QuickWinsCLITests",
+            dependencies: ["QuickWinsCLI", "QuickWinsCore"],
+            swiftSettings: strict
+        ),
     ]
 )
 
