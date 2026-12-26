@@ -70,7 +70,7 @@ Die Wahl von GRDB und dem Journal begründet [ADR 0003](adr/0003-grdb-fuer-sqlit
 
 - **Nur anlegen:** Ändern und Löschen gibt es nicht. `diary_add` nimmt keine Sitzungs-ID an und erzeugt immer einen neuen Eintrag, auch neben dem automatischen Eintrag derselben Sitzung. So kann ein Agent weder von Hand geänderte noch fremde Einträge überschreiben.
 - **Quelle:** Sie kommt aus `--source`, also aus der Einrichtung, nie vom Modell. `manual` ist gesperrt. Ohne `--source` lässt sich nur lesen, das gilt auch für Programme, die in `Source` fehlen.
-- **Secret-Filter:** Er läuft über `summary`, `open_items` und `project`, danach erst schreibt `Store`. Beim Lesen filtert der Server dieselben Felder noch einmal, bevor er sie kürzt und an das Modell gibt. Fehlertexte wiederholen nie die Eingabe.
+- **Secret-Filter:** Er läuft über `summary`, `open_items` und `project`, danach erst schreibt `Store`. Beim Lesen filtert der Server dieselben Felder noch einmal, bevor er sie kürzt und an das Modell gibt. Gesucht wird im gespeicherten Text. Steht dort noch ein ungefiltertes Geheimnis, bleibt es in der Antwort verborgen, ein Treffer verrät aber, dass der Suchtext vorkommt. Fehlertexte wiederholen nie die Eingabe.
 - **Grenzen:** 4.000 Zeichen für `summary` und `open_items`, 200 für `project` und `query`, höchstens 50 Einträge je Seite, voreingestellt sind 20. Längere Texte aus dem Tagebuch werden in der Antwort gekürzt. Sehr lange Eingabezeilen liest das SDK langsam, die Zeit wächst mit dem Quadrat der Länge: 5 MB brauchten 6 Sekunden, 10 MB 24. Gültige Aufrufe bleiben im Bereich weniger Kilobyte.
 - **Weiterblättern:** `next_cursor` als `cursor` übergeben. Fehlt `next_cursor`, ist die Liste zu Ende.
 
