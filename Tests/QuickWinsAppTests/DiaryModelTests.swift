@@ -49,6 +49,16 @@ private func entry(
     #expect(DiaryDay(date: date(24, 0), entries: [entry()]).counts == ["1 Eintrag"])
 }
 
+@Test func offenePunkteNennenIhrProjekt() {
+    let items = OpenItem.all(in: [
+        entry(project: "Lager", openItems: "- Test ergänzen\nDoku lesen"), entry(),
+        entry(project: " ", openItems: "Jana fragen"),
+    ])
+    #expect(items.map(\.text) == ["Test ergänzen", "Doku lesen", "Jana fragen"])
+    #expect(items.map(\.project) == ["Lager", "Lager", "Ohne Projekt"])
+    #expect(OpenItem.all(in: [entry()]).isEmpty)
+}
+
 @Test func sucheFindetAlleWoerterInAllenFeldern() {
     let item = entry(
         source: .claudeCode, project: "Lager", summary: "Größe geändert", openItems: "Jana fragen")
@@ -63,6 +73,7 @@ private func entry(
         Calendar(identifier: .gregorian).date(
             from: DateComponents(year: 2026, month: 12, day: 24, hour: 9, minute: 5)))
     #expect(date.fullTitle == "Donnerstag, 24. Dezember 2026")
+    #expect(date.shortTitle == "Donnerstag, 24.")
     #expect(date.monthTitle == "Dezember 2026")
     #expect(date.timeTitle == "09:05")
 }
@@ -232,4 +243,14 @@ private func entry(
     model.save(draft, now: date(25, 0, 5))
     #expect(stored?.createdAt == date(24, 23, 58))
     #expect(stored?.updatedAt == date(25, 0, 5))
+}
+
+@MainActor @Test func tagesseiteNenntDasJahr() {
+    func subtitle(_ openItems: String) -> String {
+        DayPage(
+            day: DiaryDay(date: date(24, 0), entries: [entry(openItems: openItems)]), edit: { _ in }
+        ).subtitle
+    }
+    #expect(subtitle("") == "2026 · 1 Eintrag")
+    #expect(subtitle("a\nb") == "2026 · 1 Eintrag, 2 Punkte offen")
 }
