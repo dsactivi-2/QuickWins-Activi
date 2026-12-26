@@ -129,7 +129,10 @@ private func writeUntilCancelled(_ diary: URL) async throws -> [String] {
     let process = try quickwins.start(
         ["restore", "s.sqlite"], out: folder.appending(path: "o"), err: folder.appending(path: "e"))
     var copy: String?
-    while copy == nil, process.isRunning {
+    var isRunning = true
+    while copy == nil, isRunning {
+        // Vor dem Nachsehen fragen, sonst fehlt die Kopie, wenn das Programm dazwischen endet.
+        isRunning = process.isRunning
         copy = try FileManager.default.contentsOfDirectory(atPath: folder.path)
             .first { $0.contains("-vor-restore-") }
     }
