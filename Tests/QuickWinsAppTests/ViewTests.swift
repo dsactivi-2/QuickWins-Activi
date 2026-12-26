@@ -253,3 +253,105 @@ private final class FlippedView: NSView {
         }
     }
 }
+
+/// Geöffnetes Fenster, das niemand sieht. Formular und Rückfragen zeigt macOS nur an einem solchen.
+private final class OpenWindow: NSWindow {
+    init(_ view: some View) {
+        super.init(
+            contentRect: NSRect(x: -20_000, y: -20_000, width: 1040, height: 720),
+            styleMask: .borderless, backing: .buffered, defer: true)
+        isReleasedWhenClosed = false
+        alphaValue = 0
+        contentView = NSHostingView(rootView: view)
+        orderBack(nil)
+        settle(self)
+    }
+
+    override func beginSheet(
+        _ sheet: NSWindow, completionHandler: ((NSApplication.ModalResponse) -> Void)? = nil
+    ) {
+        sheet.alphaValue = 0
+        super.beginSheet(sheet, completionHandler: completionHandler)
+    }
+
+    func press(_ key: String, code: UInt16) throws {
+        sendEvent(
+            try #require(
+                .keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: windowNumber, context: nil, characters: key,
+                    charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)))
+        settle(self)
+    }
+
+    /// Klickt so weit links der unteren rechten Ecke des ersten Eintrags.
+    func clickRow(fromRight distance: CGFloat) throws {
+        let row = try #require(
+            subviews(ScrollProbe.ProbeView.self, in: contentView!)
+                .map { $0.convert($0.bounds, to: nil) }.min { $0.height < $1.height })
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            sendEvent(
+                try #require(
+                    .mouseEvent(
+                        with: type, location: NSPoint(x: row.maxX - distance, y: row.minY + 8),
+                        modifierFlags: [], timestamp: 0, windowNumber: windowNumber, context: nil,
+                        eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        settle(self)
+    }
+
+    /// Drückt einen Knopf der offenen Rückfrage.
+    func answer(_ title: String) throws {
+        let sheet = try #require(attachedSheet?.contentView, "Es kam keine Rückfrage")
+        let button = subviews(NSButton.self, in: sheet).first { $0.title == title }
+        try #require(button).performClick(nil)
+        settle(self)
+    }
+}
+
+@MainActor @Test(arguments: [true, false])
+func loeschenFragtImmerNach(mitTaste: Bool) async throws {
+    let diary = try await TestDiary([Entry(source: .codex, project: "p", summary: "Eintrag")])
+    let model = diary.model
+    let entry = try #require(model.currentDay?.entries.first)
+    let window = OpenWindow(DiaryHost(model: model))
+    defer { window.close() }
+    func delete() async throws {
+        if mitTaste {
+            model.focusRequest = entry.id
+            settle(window)
+            try window.press("\u{7F}", code: 51)
+        } else {
+            try window.clickRow(fromRight: 20)
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try diary.store.list().count == 1, "gelöscht ohne Antwort")
+    }
+
+    try await delete()
+    try window.answer("Abbrechen")
+    #expect(model.deletion == nil)
+    try await delete()
+    try window.answer("Löschen (⌘D)")
+    try await eventually { model.diary.days.isEmpty }
+    #expect(try diary.store.list().isEmpty)
+}
+
+@MainActor @Test(arguments: [true, false])
+func bearbeitenOeffnetDasFormular(mitTaste: Bool) async throws {
+    let diary = try await TestDiary([Entry(source: .codex, project: "p", summary: "Eintrag")])
+    let model = diary.model
+    let entry = try #require(model.currentDay?.entries.first)
+    let window = OpenWindow(DiaryHost(model: model))
+    defer { window.close() }
+    if mitTaste {
+        model.focusRequest = entry.id
+        settle(window)
+        try window.press("\r", code: 36)
+    } else {
+        try window.clickRow(fromRight: 100)
+    }
+    #expect(model.draft?.original == entry)
+    let sheet = try #require(window.attachedSheet?.contentView)
+    #expect(subviews(NSTextView.self, in: sheet).contains { $0.string == "Eintrag" })
+}

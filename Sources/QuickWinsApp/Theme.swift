@@ -44,6 +44,13 @@ enum Theme {
         let bundle = packaged.flatMap(Bundle.init(url:)) ?? Bundle.module
         let urls = bundle.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts") ?? []
         CTFontManagerRegisterFontURLs(urls as CFArray, .process, true, nil)
+        // Ohne die Schrift nimmt SwiftUI still eine andere. `scripts/app_bauen.py` achtet auf die Zeile.
+        let names = urls.flatMap {
+            CTFontManagerCreateFontDescriptorsFromURL($0 as CFURL) as? [NSFontDescriptor] ?? []
+        }.map(\.postscriptName)
+        for face in Face.allCases where !names.contains(face.rawValue) {
+            FileHandle.standardError.write(Data("Schrift fehlt: \(face.rawValue)\n".utf8))
+        }
     }
 }
 

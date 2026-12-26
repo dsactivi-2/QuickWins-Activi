@@ -43,17 +43,18 @@ struct EntryEditor: View {
                 }
             }
             HStack(spacing: Theme.square / 2) {
-                Text("⌘S sichert, Esc bricht ab")
+                Text(draft.isSaving ? "Wird gesichert …" : "⌘S sichert, Esc bricht ab")
                     .font(Theme.text(14))
                     .foregroundStyle(Theme.soft)
                 Spacer()
                 Button("Abbrechen", role: .cancel, action: model.cancelDraft)
                     .buttonStyle(PlainButton())
                     .keyboardShortcut(.cancelAction)
+                    .disabled(draft.isSaving)
                 Button("Sichern") { Task { await model.save(draft) } }
                     .buttonStyle(PlainButton(isPrimary: true))
                     .keyboardShortcut("s")
-                    .disabled(!draft.canSave)
+                    .disabled(!draft.canSave || draft.isSaving)
             }
         }
         .padding(28)
@@ -61,6 +62,11 @@ struct EntryEditor: View {
         .frame(maxHeight: maxHeight)
         .background(Theme.page)
         .interactiveDismissDisabled()
+        .task(id: draft.isSaving) {
+            // Meist ist es sofort gesichert. Vorgelesen wird nur, wenn das Tagebuch belegt ist.
+            guard draft.isSaving, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+            AccessibilityNotification.Announcement("Wird gesichert").post()
+        }
         .alert("Änderungen verwerfen?", isPresented: $draft.asksToDiscard) {
             // Die Eingabetaste behält den Text, ⌘D verwirft wie in anderen Mac-Programmen.
             Button("Weiter bearbeiten", role: .cancel) {}.keyboardShortcut(.defaultAction)

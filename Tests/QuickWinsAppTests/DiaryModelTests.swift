@@ -308,6 +308,9 @@ private func write(_ summary: String, in model: DiaryModel) async throws -> Entr
     var draft = try #require(diary.model.draft)
     fill(draft)
     await diary.model.save(draft)
+    #expect(try diary.store.list().count == 1)
+    #expect(draft.failure?.contains(secret) == false)
+    await diary.model.save(draft)
     #expect(diary.model.draft == nil)
     #expect(try diary.store.list().count == 2)
     try check()
@@ -316,8 +319,61 @@ private func write(_ summary: String, in model: DiaryModel) async throws -> Entr
     draft = try #require(diary.model.draft)
     fill(draft)
     await diary.model.save(draft)
+    await diary.model.save(draft)
     #expect(diary.model.draft == nil)
     try check()
+}
+
+@MainActor @Test func filterSpeichertErstNachHinweis() async throws {
+    for field in [\EntryDraft.project, \.summary, \.openItems] {
+        let diary = try await TestDiary()
+        let model = diary.model
+        let typed = " Besprechung zum Passwort: Freitag um 10 Uhr"
+        model.newEntry()
+        let draft = try #require(model.draft)
+        draft.summary = "Fertig"
+        draft[keyPath: field] = typed
+
+        await model.save(draft)
+        #expect(model.draft === draft && !draft.isSaving)
+        #expect(draft[keyPath: field] == typed)
+        #expect(try diary.store.list().isEmpty)
+        let notice = try #require(draft.failure)
+        #expect(notice.contains("„Besprechung zum Passwort: [ENTFERNT] um 10 Uhr“"))
+        #expect(!notice.contains("Freitag"))
+
+        // Anderer Text wird neu geprüft, auch wenn er gefiltert gleich aussieht.
+        draft[keyPath: field] = "Besprechung zum Passwort: Montag um 10 Uhr"
+        await model.save(draft)
+        #expect(try diary.store.list().isEmpty)
+        #expect(draft.failure == notice)
+
+        await model.save(draft)
+        #expect(model.draft == nil)
+        let saved = EntryDraft(try #require(try diary.store.list().first), isNew: false)
+        #expect(saved[keyPath: field] == "Besprechung zum Passwort: [ENTFERNT] um 10 Uhr")
+
+        // Schon gefilterter Text ändert sich nicht mehr, dann gibt es auch keinen Hinweis.
+        model.edit(saved.original)
+        let second = try #require(model.draft)
+        second.summary += " und mehr"
+        await model.save(second)
+        #expect(model.draft == nil)
+    }
+}
+
+@MainActor @Test func umformulierterTextWirdUnveraendertGespeichert() async throws {
+    let diary = try await TestDiary()
+    diary.model.newEntry()
+    let draft = try #require(diary.model.draft)
+    draft.summary = "Passwort: Freitag"
+    await diary.model.save(draft)
+    #expect(draft.failure != nil)
+    draft.summary = "Am Freitag über das Passwort gesprochen"
+    await diary.model.save(draft)
+    #expect(diary.model.draft == nil)
+    #expect(
+        try diary.store.list().map(\.summary) == ["Am Freitag über das Passwort gesprochen"])
 }
 
 @MainActor @Test func sichernOhneAenderungLaesstDenEintragUnberuehrt() async throws {

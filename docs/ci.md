@@ -3,7 +3,7 @@
 | Job | Prüft |
 | --- | --- |
 | `swift` | Format und Stil, Bauen ohne Warnungen, Tests unter Linux |
-| `macos` | Bauen und Tests unter macOS, auch der SwiftUI-Ansichten (`QuickWinsApp`), dazu ob `Package.resolved` vollständig eingecheckt ist. Baut `Tagebuch.app` und startet eine Kopie außerhalb des Repos mit eigenem Tagebuch |
+| `macos` | Bauen und Tests unter macOS, auch der SwiftUI-Ansichten (`QuickWinsApp`), dazu ob `Package.resolved` vollständig eingecheckt ist. Baut `Tagebuch.app` und startet eine Kopie außerhalb des Repos mit eigenem Tagebuch, prüft dabei Schriften und Icon |
 | `codeql` | CodeQL über den Swift-Code, gebaut unter macOS. Funde stehen im Repo unter „Security“, „Code scanning“ |
 | `projekt` | Backlog-Datei, Einrichtungsskript, Farben, Kontraste und Dashboard-Vorlage |
 | `secrets` | Gitleaks über die ganze Git-Historie |

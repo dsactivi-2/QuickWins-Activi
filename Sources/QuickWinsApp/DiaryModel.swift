@@ -141,6 +141,12 @@ final class DiaryModel {
         draft.isSaving = true
         draft.failure = nil
         defer { draft.isSaving = false }
+        let redacted = await Self.redacted(entry)
+        if redacted.texts != entry.texts, draft.noticed != entry.texts {
+            draft.noticed = entry.texts
+            draft.failure = Self.notice(for: entry, savedAs: redacted)
+            return
+        }
         do {
             let saved = try await file.save(entry, replacing: wasNew ? nil : draft.original)
             // Was während des Sicherns getippt wurde, bleibt im Formular stehen.
@@ -162,6 +168,17 @@ final class DiaryModel {
         else { return }
         open(day.date)
         keepShown(entry.id, in: day.entries)
+    }
+
+    @concurrent private static func redacted(_ entry: Entry) async -> Entry { entry.redacted }
+
+    /// Zeigt nur die gefilterte Fassung, nie den erkannten Wert.
+    private static func notice(for entry: Entry, savedAs redacted: Entry) -> String {
+        let changes = zip(["Projekt", "Erledigt", "Noch offen"], zip(entry.texts, redacted.texts))
+            .filter { $1.0 != $1.1 }
+            .map { "\($0): „\($1.1)“" }
+        return "Etwas im Text sieht wie Zugangsdaten aus. Formuliere es um oder drücke noch einmal "
+            + "„Sichern“, dann wird es so gespeichert:\n" + changes.joined(separator: "\n")
     }
 
     /// Löscht nur die Fassung, die beim Nachfragen zu sehen war.
@@ -330,6 +347,9 @@ final class EntryDraft: Identifiable {
     var failure: String?
     var asksToDiscard = false
     var isSaving = false
+    /// Texte, zu denen der Hinweis auf Zugangsdaten schon kam. Nur genau diese speichert das nächste
+    /// „Sichern“ gefiltert.
+    @ObservationIgnored var noticed: [String]?
 
     init(_ entry: Entry, isNew: Bool) {
         original = entry
@@ -385,6 +405,16 @@ extension Entry {
                     ? String(text.dropFirst(2)).trimmed : text
             }
             .filter { !$0.isEmpty }
+    }
+
+    var texts: [String] { [project, summary, openItems] }
+
+    var redacted: Entry {
+        var entry = self
+        entry.project = redact(project)
+        entry.summary = redact(summary)
+        entry.openItems = redact(openItems)
+        return entry
     }
 
     var projectTitle: String { project.trimmed.isEmpty ? "Ohne Projekt" : project }

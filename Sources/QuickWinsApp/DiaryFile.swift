@@ -58,10 +58,7 @@ actor DiaryFile {
 
     /// - Parameter original: die Fassung, die im Formular stand, `nil` bei einem neuen Eintrag
     func save(_ entry: Entry, replacing original: Entry?) throws -> Entry {
-        var entry = entry
-        entry.project = redact(entry.project)
-        entry.summary = redact(entry.summary)
-        entry.openItems = redact(entry.openItems)
+        let entry = entry.redacted
         return try withStore { store in
             guard let original else { return try store.upsert(entry) }
             return try store.update(entry, expected: original)

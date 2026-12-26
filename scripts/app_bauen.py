@@ -60,14 +60,22 @@ def check_start():
         folder = Path(temporary).resolve()
         app = folder / APP.name
         shutil.copytree(APP, app)
-        name = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleExecutable"]
+        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        name = info["CFBundleExecutable"]
+        icon = app / f"Contents/Resources/{info['CFBundleIconFile']}.icns"
+        command = ["iconutil", "-c", "iconset", icon, "-o", folder / "icon.iconset"]
+        if subprocess.run(command).returncode or not list(folder.glob("icon.iconset/*.png")):
+            sys.exit(f"{icon.name} fehlt oder ist kaputt.")
+        log = folder / "fehler.log"
         diary = folder / "tagebuch/tagebuch.sqlite"
         profile = f'(version 1)(allow default)(deny file-read* (subpath "{ROOT}"))'
-        process = subprocess.Popen(
-            ["sandbox-exec", "-p", profile, app / "Contents/MacOS" / name],
-            cwd=folder,
-            env={**os.environ, "QUICKWINS_DB": str(diary)},
-        )
+        with log.open("wb") as errors:
+            process = subprocess.Popen(
+                ["sandbox-exec", "-p", profile, app / "Contents/MacOS" / name],
+                cwd=folder,
+                env={**os.environ, "QUICKWINS_DB": str(diary)},
+                stderr=errors,
+            )
         try:
             # Das Tagebuch entsteht erst, wenn das Fenster steht.
             deadline = time.monotonic() + 60
@@ -83,7 +91,12 @@ def check_start():
         finally:
             process.terminate()
             process.wait(timeout=30)
-    print("Start geprüft: Fenster offen, Tagebuch angelegt, unabhängig vom Repo.")
+            output = log.read_text(errors="replace")
+            print(output, end="", file=sys.stderr)
+        # Die Zeile schreibt `Theme.registerFonts`.
+        if "Schrift fehlt" in output:
+            sys.exit("Im Paket fehlt eine Schrift oder sie ist kaputt.")
+    print("Start geprüft: Fenster, Tagebuch, Schriften und Icon da, unabhängig vom Repo.")
 
 
 def is_ready(diary):
