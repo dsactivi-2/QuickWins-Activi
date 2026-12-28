@@ -29,21 +29,56 @@ struct BackupFile {
         guard content.count >= 100, content.starts(with: Data("SQLite format 3\0".utf8)) else {
             throw StoreError.damaged(path)
         }
-        let pageSize = Int(content[16]) << 8 | Int(content[17])
-        let pages = content[28..<32].reduce(0) { $0 << 8 | Int($1) }
-        // 1 steht im Dateiformat für 65.536.
-        let size = pages * (pageSize == 1 ? 65_536 : pageSize)
+        let rawPageSize = Self.integer(content, 16..<18)
+        let pageSize = rawPageSize == 1 ? 65_536 : rawPageSize
+        guard pageSize >= 512, pageSize & (pageSize - 1) == 0 else {
+            throw StoreError.damaged(path)
+        }
+        // Die Seitenzahl im Kopf gilt nur, wenn die Kennung ihrer Fassung zum Änderungszähler passt.
+        let changeCounter = Self.integer(content, 24..<28)
+        let versionValidFor = Self.integer(content, 92..<96)
+        let declaredPages = Self.integer(content, 28..<32)
+        let headerSize =
+            changeCounter == versionValidFor && declaredPages > 0
+            ? declaredPages * pageSize : nil
+        let hasWAL = wal?.isEmpty == false
 
-        if content.count == size + Self.trailerSize {
-            guard content.suffix(Self.trailerSize) == Self.trailer(content.prefix(size)) else {
+        let database: Data
+        let hasChecksum: Bool
+        if let headerSize {
+            if content.count == headerSize + Self.trailerSize {
+                guard Self.hasValidChecksum(content) else {
+                    throw StoreError.checksumMismatch(path)
+                }
+                database = content.prefix(headerSize)
+                hasChecksum = true
+            } else if content.count == headerSize {
+                database = content
+                hasChecksum = false
+            } else if hasWAL, content.count % pageSize == 0 {
+                // Ein Teilcheckpoint kann schon weitere Seiten schreiben, obwohl der Kopf noch
+                // eine ältere Seitenzahl nennt. SQLite prüft den gemeinsamen Stand mit dem WAL.
+                database = content
+                hasChecksum = false
+            } else {
                 throw StoreError.checksumMismatch(path)
             }
-            self.init(database: content.prefix(size), wal: nil, hasChecksum: true)
-        } else if content.count == size || wal?.isEmpty == false {
-            self.init(database: content, wal: wal, hasChecksum: false)
+        } else if Self.hasValidChecksum(content) {
+            database = content.dropLast(Self.trailerSize)
+            hasChecksum = true
+        } else if content.count % pageSize == 0 {
+            // Ohne gültige Seitenzahl im Kopf nimmt SQLite die Dateigröße als Maß.
+            database = content
+            hasChecksum = false
         } else {
             throw StoreError.checksumMismatch(path)
         }
+        // Die Prüfsumme deckt nur die Hauptdatei ab. Ein danebenliegendes WAL würde sonst
+        // stillschweigend verworfen, obwohl darin festgeschriebene Änderungen stehen können.
+        if hasChecksum, hasWAL {
+            throw StoreError.checksumMismatch(path)
+        }
+        self.init(database: database, wal: wal, hasChecksum: hasChecksum)
     }
 
     private init(database: Data, wal: Data?, hasChecksum: Bool) {
@@ -54,10 +89,26 @@ struct BackupFile {
 
     /// Hängt die Prüfsumme an. Danach darf SQLite nicht mehr in die Datei schreiben.
     static func addChecksum(to path: String) throws {
-        let trailer = trailer(try readFile(path))
-        let descriptor = open(path, O_WRONLY | O_APPEND)
+        let content = try readFile(path)
+        if let info = try regularFile(path + "-wal"), info.st_size > 0 {
+            throw StoreError.fileAccess(
+                path + "-wal", reason: "Darin stehen noch nicht übernommene Änderungen.")
+        }
+        // Ein zweiter Aufruf darf weder eine zweite Prüfsumme anhängen noch die Datei verändern.
+        if Self.hasValidChecksum(content) { return }
+        let trailer = trailer(content)
+        let descriptor = open(path, O_WRONLY | O_APPEND | O_CLOEXEC)
         guard descriptor >= 0 else { throw posixError(path) }
         try writeAndClose(trailer, descriptor, path: path)
+    }
+
+    private static func hasValidChecksum(_ content: Data) -> Bool {
+        guard content.count >= trailerSize else { return false }
+        return content.suffix(trailerSize) == trailer(content.dropLast(trailerSize))
+    }
+
+    private static func integer(_ bytes: Data, _ range: Range<Int>) -> Int {
+        bytes[range].reduce(0) { $0 << 8 | Int($1) }
     }
 
     /// FNV-1a mit 64 Bit. Erkennt jedes einzelne geänderte Byte sicher und andere zufällige

@@ -13,7 +13,7 @@ func writeNew(_ data: Data, to path: String) throws {
 
 /// O_EXCL überschreibt nichts und folgt keinem Symlink, auch keinem ohne Ziel.
 func createNew(_ path: String) throws -> Int32 {
-    let descriptor = open(path, O_CREAT | O_EXCL | O_RDWR, 0o600)
+    let descriptor = open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else { throw posixError(path) }
     return descriptor
 }

@@ -48,8 +48,9 @@ public enum ExportFormat: Sendable {
     }
 
     private func quote(_ text: String) -> String {
-        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-            .map { $0.isEmpty ? ">\n" : "> \($0)\n" }.joined()
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        if lines.last?.isEmpty == true { lines.removeLast() }
+        return lines.map { $0.isEmpty ? ">\n" : "> \($0)\n" }.joined()
     }
 
     private func formatter(_ format: String, _ timeZone: TimeZone) -> DateFormatter {

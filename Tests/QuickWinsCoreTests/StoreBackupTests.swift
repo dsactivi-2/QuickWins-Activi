@@ -608,3 +608,250 @@ func nurNormaleDateienSindErlaubt(kind: String) throws {
             ###
             """))
 }
+
+@Test func fehlerBeimEinspielenLaesstDieKopieDesTagebuchsUnangetastet() throws {
+    let folder = try Folder()
+    _ = try folder.filledStore()
+    try Store(existing: folder.diary).backup(to: folder.backup)
+    let store = try Store(existing: folder.diary)
+    try store.upsert(entry("nur im Tagebuch"))
+    let expectedPrevious = try store.changes(since: 0)
+
+    let staged = folder.url.appending(path: "neu.sqlite")
+    try FileManager.default.copyItem(at: folder.backup, to: staged)
+    try removeChecksum(staged)
+    let new = try DatabaseQueue(path: staged.path)
+    defer { try? new.close() }
+
+    let thrown = #expect(throws: DatabaseError.self) {
+        try Store.replace(
+            folder.diary, diary: folder.diary, with: new, timeout: 1,
+            install: { _, db in
+                try db.execute(sql: "UPDATE entry SET summary = 'halb geschrieben'")
+                throw DatabaseError(resultCode: .SQLITE_CORRUPT)
+            })
+    }
+    #expect(thrown != nil)
+    let previousName = try #require(
+        try folder.names().first { $0.contains("-vor-restore-") })
+    let previous = try Store(url: folder.url.appending(path: previousName))
+    #expect(try previous.changes(since: 0) == expectedPrevious)
+    #expect(try store.changes(since: 0).contains { $0.entry.summary == "halb geschrieben" })
+}
+
+@Test func abgeschnitteneDateiWirdAuchMitWALAbgelehnt() throws {
+    let folder = try Folder()
+    _ = try folder.filledStore()
+    let live = folder.url.appending(path: "wal.sqlite")
+    try FileManager.default.copyItem(at: folder.diary, to: live)
+    let queue = try DatabaseQueue(path: live.path)
+    defer { try? queue.close() }
+    try queue.writeWithoutTransaction {
+        try $0.execute(
+            sql: "PRAGMA journal_mode = WAL; UPDATE entry SET project = 'WAL' WHERE number = 1")
+    }
+    let source = folder.url.appending(path: "kaputt.sqlite")
+    for suffix in ["", "-wal"] {
+        try FileManager.default.copyItem(atPath: live.path + suffix, toPath: source.path + suffix)
+    }
+    let original = try Data(contentsOf: source)
+    try original.dropLast(100).write(to: source)
+
+    #expect(throws: StoreError.self) { _ = try BackupFile(reading: source) }
+    let before = try Data(contentsOf: folder.diary)
+    #expect(throws: StoreError.self) { _ = try Store.restore(from: source, to: folder.diary) }
+    #expect(try Data(contentsOf: folder.diary) == before)
+}
+
+@Test func sicherungMitPruefsummeUndWALWirdAbgelehnt() throws {
+    let folder = try Folder()
+    _ = try folder.filledStore()
+    let live = folder.url.appending(path: "wal.sqlite")
+    try FileManager.default.copyItem(at: folder.diary, to: live)
+    let queue = try DatabaseQueue(path: live.path)
+    defer { try? queue.close() }
+    try queue.writeWithoutTransaction {
+        try $0.execute(
+            sql: "PRAGMA journal_mode = WAL; UPDATE entry SET project = 'WAL' WHERE number = 1")
+    }
+    try FileManager.default.copyItem(atPath: live.path, toPath: folder.backup.path)
+    try BackupFile.addChecksum(to: folder.backup.path)
+    try FileManager.default.copyItem(
+        atPath: live.path + "-wal", toPath: folder.backup.path + "-wal")
+
+    let before = try Data(contentsOf: folder.diary)
+    #expect(throws: StoreError.checksumMismatch(folder.backup.path)) {
+        _ = try Store.restore(from: folder.backup, to: folder.diary)
+    }
+    #expect(try Data(contentsOf: folder.diary) == before)
+    #expect(try folder.names().contains { $0.contains("-vor-restore-") } == false)
+}
+
+@Test func pruefsummeZweimalAnhaengenAendertNichts() throws {
+    let folder = try Folder()
+    let store = try folder.filledStore()
+    try store.backup(to: folder.backup)
+    let before = try Data(contentsOf: folder.backup)
+    try BackupFile.addChecksum(to: folder.backup.path)
+    #expect(try Data(contentsOf: folder.backup) == before)
+    let target = folder.url.appending(path: "neu.sqlite")
+    #expect(try Store.restore(from: folder.backup, to: target).hasChecksum)
+}
+
+@Test func pruefsummeWirdNichtMitWALGeschrieben() throws {
+    let folder = try Folder()
+    try folder.filledStore().backup(to: folder.backup)
+    try removeChecksum(folder.backup)
+    try Data("Änderung".utf8).write(to: URL(filePath: folder.backup.path + "-wal"))
+    #expect(
+        throws: StoreError.fileAccess(
+            folder.backup.path + "-wal", reason: "Darin stehen noch nicht übernommene Änderungen.")
+    ) {
+        try BackupFile.addChecksum(to: folder.backup.path)
+    }
+}
+
+@Test func vorhandenePruefsummeWirdMitWALAbgelehnt() throws {
+    let folder = try Folder()
+    try folder.filledStore().backup(to: folder.backup)
+    let before = try Data(contentsOf: folder.backup)
+    try Data("Änderung".utf8).write(to: URL(filePath: folder.backup.path + "-wal"))
+
+    #expect(throws: StoreError.checksumMismatch(folder.backup.path)) {
+        _ = try BackupFile(reading: folder.backup)
+    }
+    #expect(
+        throws: StoreError.fileAccess(
+            folder.backup.path + "-wal", reason: "Darin stehen noch nicht übernommene Änderungen.")
+    ) {
+        try BackupFile.addChecksum(to: folder.backup.path)
+    }
+    #expect(try Data(contentsOf: folder.backup) == before)
+}
+
+private final class ReaderResult: @unchecked Sendable {
+    var value: Result<Void, any Error>?
+}
+
+@Test func legitimerTeilcheckpointMitWALWirdWiederhergestellt() throws {
+    let folder = try Folder()
+    let live = folder.url.appending(path: "teil.sqlite")
+    let snapshot = folder.url.appending(path: "teil-sicherung.sqlite")
+    let target = folder.url.appending(path: "ziel.sqlite")
+    do {
+        let store = try Store(url: live)
+        for index in 0..<20 {
+            try store.upsert(
+                entry(
+                    "Eintrag \(index)",
+                    at: Date(timeIntervalSinceReferenceDate: 800_000_000 + Double(index))))
+        }
+    }
+
+    let writer = try DatabaseQueue(path: live.path)
+    try writer.writeWithoutTransaction { db in
+        try db.execute(sql: "PRAGMA journal_mode = WAL")
+        try db.execute(sql: "PRAGMA wal_autocheckpoint = 0")
+    }
+    let numbers = try writer.read { db in
+        try Int64.fetchAll(db, sql: "SELECT number FROM entry ORDER BY number")
+    }
+    let first = String(repeating: "A", count: 3_000)
+    try writer.write { db in
+        for number in numbers.prefix(4) {
+            try db.execute(
+                sql: "UPDATE entry SET summary = ? WHERE number = ?", arguments: [first, number])
+        }
+    }
+
+    let reader = try DatabaseQueue(path: live.path)
+    let started = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let readerDone = DispatchSemaphore(value: 0)
+    let readerResult = ReaderResult()
+    Thread.detachNewThread {
+        readerResult.value = Result {
+            try reader.writeWithoutTransaction { db in
+                try db.execute(sql: "BEGIN DEFERRED")
+                _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM entry")
+                started.signal()
+                guard release.wait(timeout: .now() + .seconds(10)) == .success else {
+                    throw StoreError.fileAccess(live.path, reason: "Leser wurde nicht freigegeben.")
+                }
+                try db.execute(sql: "COMMIT")
+            }
+        }
+        readerDone.signal()
+    }
+    defer { release.signal() }
+    try #require(started.wait(timeout: .now() + .seconds(10)) == .success)
+
+    let second = String(repeating: "B", count: 3_000)
+    try writer.write { db in
+        for number in numbers.dropFirst(4) {
+            try db.execute(
+                sql: "UPDATE entry SET summary = ? WHERE number = ?", arguments: [second, number])
+        }
+    }
+    try writer.writeWithoutTransaction { db in
+        try db.execute(sql: "PRAGMA wal_checkpoint(PASSIVE)")
+    }
+    for suffix in ["", "-wal"] {
+        try FileManager.default.copyItem(
+            atPath: live.path + suffix, toPath: snapshot.path + suffix)
+    }
+    let expected = try Store(existing: live).changes(since: 0)
+    release.signal()
+    try #require(readerDone.wait(timeout: .now() + .seconds(10)) == .success)
+    try #require(readerResult.value).get()
+
+    let raw = try Data(contentsOf: snapshot)
+    let rawPageSize = Int(raw[16]) << 8 | Int(raw[17])
+    let pageSize = rawPageSize == 1 ? 65_536 : rawPageSize
+    let declaredPages = raw[28..<32].reduce(0) { $0 << 8 | Int($1) }
+    let changeCounter = raw[24..<28].reduce(0) { $0 << 8 | Int($1) }
+    let versionValidFor = raw[92..<96].reduce(0) { $0 << 8 | Int($1) }
+    #expect(changeCounter == versionValidFor && declaredPages > 0)
+    #expect(raw.count % pageSize == 0)
+    #expect(raw.count != declaredPages * pageSize)
+    #expect(!(try Data(contentsOf: URL(filePath: snapshot.path + "-wal")).isEmpty))
+
+    let restored = try Store.restore(from: snapshot, to: target)
+    #expect(!restored.hasChecksum)
+    #expect(try Store(existing: target).changes(since: 0) == expected)
+}
+
+@Test(arguments: [false, true])
+func veralteteSeitenzahlImKopfWirdUeberDenDateiinhaltErkannt(mitPruefsumme: Bool) throws {
+    let folder = try Folder()
+    let expected = try folder.filledStore().changes(since: 0)
+    var data = try Data(contentsOf: folder.diary)
+    data.replaceSubrange(28..<32, with: Data(count: 4))
+    data.replaceSubrange(92..<96, with: Data(repeating: 0xFF, count: 4))
+    let copy = folder.url.appending(path: "alt.sqlite")
+    try data.write(to: copy)
+    if mitPruefsumme { try BackupFile.addChecksum(to: copy.path) }
+
+    let parsed = try BackupFile(reading: copy)
+    #expect(parsed.hasChecksum == mitPruefsumme)
+    #expect(parsed.database == data)
+    let target = folder.url.appending(path: "ziel.sqlite")
+    #expect(try Store.restore(from: copy, to: target).hasChecksum == mitPruefsumme)
+    #expect(try Store(url: target).changes(since: 0) == expected)
+}
+
+@Test func neueDateiSchliesstSichVorKindprozessen() throws {
+    let folder = try Folder()
+    let path = folder.url.appending(path: "neu").path
+    let descriptor = try createNew(path)
+    defer { close(descriptor) }
+    let flags = fcntl(descriptor, F_GETFD)
+    #expect(flags >= 0 && flags & FD_CLOEXEC != 0)
+}
+
+@Test func markdownExportHaengtKeineLeereZitatzeileAn() {
+    var first = entry("Text\n")
+    first.openItems = "Punkt\n"
+    let text = ExportFormat.markdown.markdown([first], timeZone: .gmt)
+    #expect(text.hasSuffix("> Text\n\n**Offen:**\n\n> Punkt\n"))
+}

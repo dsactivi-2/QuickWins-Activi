@@ -92,8 +92,11 @@ extension Store {
         return Restored(previous: previous, hasChecksum: content.hasChecksum)
     }
 
-    private static func replace(
-        _ file: URL, diary: URL, with new: DatabaseQueue, timeout: TimeInterval
+    static func replace(
+        _ file: URL, diary: URL, with new: DatabaseQueue, timeout: TimeInterval,
+        install: (DatabaseQueue, Database) throws -> Void = { new, db in
+            try new.read { try $0.backup(to: db) }
+        }
     ) throws -> URL? {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -103,20 +106,21 @@ extension Store {
             path: "\(name)-vor-restore-\(formatter.string(from: Date()))"
                 + "-\(UUID().uuidString.prefix(8)).sqlite")
 
+        let current: DatabaseQueue
         do {
             switch try contentState(file.path) {
-            case .database: break
             // Ein Symlink ohne Ziel fällt hier auf.
             case .none: _ = try Store(url: diary)
             // Gar nicht erst öffnen: SQLite könnte dabei Nebendateien löschen, bevor sie
             // gesichert sind.
             case .unusable: throw DatabaseError(resultCode: .SQLITE_NOTADB)
+            case .database: break
             }
             var configuration = Configuration()
             configuration.busyMode = .timeout(timeout)
             // Nicht über `Store`: In einer beschädigten Datei, die leer aussieht, legte er Neues an.
-            let current = try DatabaseQueue(path: file.path, configuration: configuration)
-            try current.writeWithoutTransaction { db in
+            let opened = try DatabaseQueue(path: file.path, configuration: configuration)
+            try opened.writeWithoutTransaction { db in
                 // Hält die Sperre bis zum Schließen. Sonst ginge verloren, was ein anderes Programm
                 // zwischen dem Sichern und dem Ersetzen schreibt.
                 // Der Modus erst mit der Sperre: Sonst behielte SQLite beim Warten die Lesesperre
@@ -127,7 +131,7 @@ extension Store {
                         BEGIN EXCLUSIVE; COMMIT
                         """)
             }
-            return try overwrite(current, file.path, with: new, previous: previous)
+            current = opened
         } catch let error as DatabaseError where error.isDamage {
             // SQLite kann das Tagebuch nicht öffnen, also auch nicht überschreiben.
             let copies = try copyBytes(file.path, to: previous.path)
@@ -144,13 +148,17 @@ extension Store {
             }
             return previous
         }
+        // Fehler beim Einspielen gehören nicht mehr in den Schaden-Zweig: Die Kopie des
+        // bisherigen Tagebuchs ist bereits fertig und darf nicht überschrieben werden.
+        return try overwrite(current, file.path, with: new, previous: previous, install: install)
     }
 
     /// Schreibt in die vorhandene Datei, in einer Transaktion: Nach einem Abbruch stellt SQLite den
     /// alten Stand her, und offene Programme sehen den neuen.
     /// - Returns: `previous`, wenn eine Kopie nötig war
     private static func overwrite(
-        _ current: DatabaseQueue, _ path: String, with new: DatabaseQueue, previous: URL
+        _ current: DatabaseQueue, _ path: String, with new: DatabaseQueue, previous: URL,
+        install: (DatabaseQueue, Database) throws -> Void
     ) throws -> URL? {
         // Schließen löst die Sperren von SQLite in diesem Prozess, deshalb bis zum Ende offen halten.
         var copies: [FileHandle] = []
@@ -182,7 +190,7 @@ extension Store {
                     try syncFolder(folder)
                 }
             }
-            try new.read { try $0.backup(to: db) }
+            try install(new, db)
             return count == 0 ? nil : previous
         }
     }
