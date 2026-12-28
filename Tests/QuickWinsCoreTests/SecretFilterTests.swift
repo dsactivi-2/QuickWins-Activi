@@ -39,8 +39,11 @@ private func redactInLinearTime(_ name: String, _ text: (_ bytes: Int) -> String
     let small = (0..<5).map { _ in time(62_500) }.sorted()[2]
     var times = [time(1_000_000)]
     // Störungen verlängern eine Messung nur, deshalb zählt die kürzeste. Wächst die Zeit wirklich quadratisch,
-    // ist jede zu lang.
-    while times.min()! / small >= 32, times.min()! < 5, times.count < 3 {
+    // ist jede zu lang. Auch eine einzelne Messung über der festen Grenze wird ein zweites Mal gemessen.
+    while times.count < 3,
+        (times.count == 1 && times.min()! >= 5)
+            || (times.min()! / small >= 32 && times.min()! < 5)
+    {
         times.append(time(1_000_000))
     }
     let large = times.min()!
@@ -314,6 +317,27 @@ func typografischeAnfuehrungszeichenOhneWertBleiben(_ text: String) {
     }
 }
 
+/// Die Bedingung für erwähnte Blöcke gilt auch für die letzte Zeile direkt vor END.
+@Test func einzelnesWortDirektVorEndeVerschwindet() {
+    for kind in ["", "RSA ", "OPENSSH "] {
+        let begin = pem("BEGIN", kind + privateKey)
+        let end = pem("END", kind + privateKey)
+        for remnant in ["abc", "abcd", "Abcd", "ABCD", "abc.", "abc-"] {
+            for text in [
+                "\(begin)\n\(remnant)\(end) danach",
+                "\(begin)\nDas ist ein Satz.\n\(remnant)\(end) danach",
+            ] {
+                #expect(redact(text) == "\(removed) danach", "\(kind) \(remnant)")
+                #expect(redact(redact(text)) == "\(removed) danach", "\(kind) \(remnant)")
+            }
+        }
+        // Dokumentierte Lücke: ein einzelnes Wort auf derselben Zeile wie Anfang und Ende.
+        #expect(
+            redact("a \(begin) abcd \(end) b")
+                == "a \(removed) abcd \(end) b")
+    }
+}
+
 /// Alles, was ein Schlüssel sein könnte, verschwindet samt dem Text daneben.
 @Test func schluesselImBlockVerschwindetNebenText() {
     let begin = pem("BEGIN", privateKey)
@@ -353,6 +377,27 @@ func offenesAnfuehrungszeichenEndetAmZeilenende(_ newline: String) {
     }
 }
 
+@Test func ungeschlosseneAnfuehrungszeichenWieDokumentiert() {
+    let a = fake(9)
+    for (text, expected) in [
+        ("Token: \"offen und mehr", "Token: \"\(removed)"),
+        ("Token: „\(a) und mehr", "Token: \(removed)"),
+        ("Token: „\(a) und mehr\"", "Token: \(removed)"),
+        ("Token: „\(a)\" und mehr", "Token: \(removed)"),
+        ("Token: „ \(a)", "Token: \(removed)"),
+        ("Token: „, \(a)", "Token: \(removed)"),
+        ("Token: „. \(a)", "Token: \(removed)"),
+        ("Token: „\" \(a)", "Token: \(removed)"),
+        ("Token: “ \(a)", "Token: \(removed)"),
+        ("Token: „\(a)“ä weiter", "Token: \(removed)"),
+        ("Token: „\(a)“١ weiter", "Token: \(removed)"),
+        ("„password=“ steht dort", "„password=\(removed) steht dort"),
+    ] {
+        #expect(redact(text) == expected, "\(text.debugDescription)")
+        #expect(redact(expected) == expected, "\(expected.debugDescription)")
+    }
+}
+
 /// Der Wert des äußeren Namens endet am ersten Anführungszeichen, direkt vor dem inneren Geheimnis.
 @Test(arguments: [
     "auth.password.value=", "password-1=", "„Passwort“: ", "API  Key: ", "password\u{200b}=",
@@ -370,8 +415,6 @@ func neueNamenVerdeckenKeinInneresGeheimnis(_ name: String) {
                 "{token: \(secret)}",
                 "user='a' password=\(secret)",
             ] {
-                // Bekannte Lücke, auch mit üblichem Namen: `:-` vor einem maskierten Anführungszeichen.
-                if inner.contains(":-\\") { continue }
                 let text = "{\"command\":\"x \(name)\(quote)\(inner)\(quote) --wait\"}"
                 let once = redact(text)
                 #expect(!once.contains(a), "\(text) \(once)")
@@ -380,6 +423,78 @@ func neueNamenVerdeckenKeinInneresGeheimnis(_ name: String) {
         }
     }
     #expect(!redact("\(name)\"?token=\"}\(a)").contains(a))
+}
+
+@Test func verschachtelteGleicheAnfuehrungszeichenVerschwinden() {
+    let a = fake(9)
+    for text in [
+        "{\"command\":\"export DB_PASSWORD=\\\"$(PGPASSWORD=\\\"\(a)\\\" psql)\\\"\"}",
+        "DB_PASSWORD=\"$(PGPASSWORD=\"%\(a)\" psql)\"",
+        "\"password=\\\"${DB_PASSWORD:-\\\"\(a)\\\"}\\\"\"",
+        "export TOKEN=\"$(PGPASSWORD=\"\(a)\" psql)\"",
+        "DB_PASSWORD=\"${DB_PASSWORD:-\"\(a)\"}\"",
+        "${DB_PASSWORD:-\\\"\(a)\\\"}",
+    ] {
+        let once = redact(text)
+        #expect(!once.contains(a), "\(text) \(once)")
+        #expect(redact(once) == once, "\(text)")
+    }
+}
+
+@Test func schluesselblockOhneBeginVerschwindet() {
+    let key = fake(64)
+    let end = pem("END", privateKey)
+    for separator in ["\n", "\r\n", "\r", "\\n", "\\r\\n", "\\\\r\\\\n", "%0A", "<br>"] {
+        for prefix in ["", "    12\t", "2026-12-26 INFO server: ", "> ", "\u{1b}[32m"] {
+            let text = "Text davor\(separator)\(prefix)\(key)\(separator)\(end) danach"
+            let once = redact(text)
+            #expect(!once.contains(key), "\(separator.debugDescription) \(prefix.debugDescription)")
+            #expect(once.contains("Text davor"), "\(separator.debugDescription)")
+            #expect(redact(once) == once, "\(separator.debugDescription)")
+        }
+    }
+    let body = [fake(64), fake(64), "Q7xAbC+/9Zkw=="].joined(separator: "\n")
+    let block = "Vorher\n\(body)\n\(end)\nNachher"
+    #expect(redact(block) == "Vorher\n\(removed)\nNachher")
+    for text in [
+        "Normaler Text nennt END PRIVATE KEY.",
+        "Text davor\n\(end)",
+        "Nur ein Hinweis: \(end) und weiter",
+    ] {
+        #expect(redact(text) == text)
+    }
+}
+
+@Test func schluesselblockOhneEndeMitKopfzeilenInJederZeilenart() {
+    let key = fake(64)
+    for newline in ["\n", "\r\n", "\r", "\\n", "\\r\\n", "\\\\r\\\\n", "%0D%0A"] {
+        let headers =
+            "Proc-Type: 4,ENCRYPTED\(newline)DEK-Info: AES-128-CBC,00\(newline)\(newline)"
+        for head in ["", headers] {
+            let text =
+                pem("BEGIN", privateKey) + newline + head + key + newline + "danach"
+            let once = redact(text)
+            #expect(!once.contains(key), "\(newline.debugDescription) \(head.debugDescription)")
+            #expect(redact(once) == once, "\(newline.debugDescription)")
+        }
+    }
+}
+
+@Test func wiederholungInRedactIstNoetig() {
+    let text = "--password 'a'\":'a'\",:db://u:"
+    let once = redact(text)
+    #expect(once == "--password '\(removed)'\",:db://u:")
+    #expect(redact(once) == once)
+}
+
+@Test func dokumentierteGrenzenBleiben() {
+    let a = fake(9)
+    #expect(
+        redact("curl --pass sec" + "ret --key file")
+            == "curl --pass \(removed) --key \(removed)")
+    #expect(
+        redact("password: “mein “altes” \(a)”")
+            == "password: \(removed) \(a)”")
 }
 
 /// Reicht der Wert des ersten Namens über den zweiten hinweg, darf dessen Wert trotzdem nicht stehen bleiben.

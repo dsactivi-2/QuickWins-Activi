@@ -228,13 +228,80 @@ private struct Scanner {
 
     func secrets() -> [Range<Int>] {
         [knownKeys(), headers(), options(), assignments()]
-            .reduce(keyBlocks(), merged)
+            .reduce(merged(keyBlocks(), keyEndBlocks()), merged)
     }
 }
 
 // MARK: - Private Schlüssel
 
 extension Scanner {
+    /// Ohne BEGIN: Schlüsselzeilen direkt vor einem END-Marker samt Marker.
+    /// Normaler Text davor bleibt, und ein allein erwähnter END-Marker bleibt stehen.
+    func keyEndBlocks() -> [Range<Int>] {
+        var found: [Range<Int>] = []
+        var blockStart: Int?
+        var lineStart = 0
+        while lineStart < count {
+            var lineEnd = lineStart
+            var next = count
+            while lineEnd < count {
+                if let after = lineBreakEnd(at: lineEnd) {
+                    next = after
+                    break
+                }
+                lineEnd += 1
+            }
+            var markerStart: Int?
+            var markerEnd = 0
+            var j = lineStart
+            while j < lineEnd {
+                if bytes[j] == "-", has("-----END", at: j),
+                    let end = keyLineEnd(from: j + 9), end <= lineEnd
+                {
+                    markerStart = j
+                    markerEnd = end
+                    break
+                }
+                j += 1
+            }
+            if let markerStart {
+                let lineStartIsKey = isKeyLine(lineStart..<markerStart)
+                if let start = blockStart ?? (lineStartIsKey ? lineStart : nil) {
+                    found.append(start..<markerEnd)
+                }
+                blockStart = nil
+            } else if isKeyLine(lineStart..<lineEnd) {
+                if blockStart == nil { blockStart = lineStart }
+            } else {
+                blockStart = nil
+            }
+            lineStart = next
+        }
+        return found
+    }
+
+    /// Eine Zeile mit einem Schlüsselstück, das auch in einem abgeschnittenen Block zählt.
+    private func isKeyLine(_ range: Range<Int>) -> Bool {
+        var i = range.lowerBound
+        while i < range.upperBound {
+            guard classes[Int(bytes[i])] & base64Bytes != 0 else {
+                i += 1
+                continue
+            }
+            let start = i
+            var seen: UInt8 = 0
+            while i < range.upperBound, classes[Int(bytes[i])] & base64Bytes != 0 {
+                seen |= classes[Int(bytes[i])]
+                i += 1
+            }
+            let length = i - start
+            if length >= 40, seen & letters == letters { return true }
+            if length >= 16, seen & ~letters != 0 { return true }
+            if length >= 12, seen & 1 != 0, seen & 16 != 0 { return true }
+        }
+        return false
+    }
+
     /// Mit Ende bis zum Ende, ohne Ende (abgeschnittene Ausgabe) alle Zeilen, die nach Schlüssel aussehen.
     /// Steht zwischen Anfang und Ende nur normaler Text, verschwindet nur der Anfang.
     func keyBlocks() -> [Range<Int>] {
@@ -327,6 +394,8 @@ extension Scanner {
                 return false
             }
         }
+        // Auch die letzte Zeile vor END prüfen, wenn kein Umbruch dazwischensteht.
+        if words > 0, !hasLowerWord || (words == 1 && !isFirstLine) { return false }
         return isText && (words == 0 || hasLowerWord)
     }
 
@@ -402,12 +471,27 @@ extension Scanner {
         case "\n", "\r":
             return has("\r\n", at: i) ? i + 2 : i + 1
         case "\\":
-            for text in ["n", "r", "u000a", "u000d"] as [StaticString]
-            where hasIgnoringCase(text, at: i + 1) {
-                return i + 1 + text.utf8CodeUnitCount
+            var slashEnd = i
+            while slashEnd < count, slashEnd - i < 8, bytes[slashEnd] == "\\" { slashEnd += 1 }
+            guard slashEnd < count, bytes[slashEnd] != "\\" else { return nil }
+            if hasIgnoringCase("r", at: slashEnd) {
+                let afterR = slashEnd + 1
+                let secondSlashes = backslashesEnd(from: afterR)
+                if secondSlashes > afterR, secondSlashes < count,
+                    hasIgnoringCase("n", at: secondSlashes)
+                {
+                    return secondSlashes + 1
+                }
+                return afterR
+            }
+            if hasIgnoringCase("n", at: slashEnd) { return slashEnd + 1 }
+            for text in ["u000a", "u000d"] as [StaticString]
+            where hasIgnoringCase(text, at: slashEnd) {
+                return slashEnd + text.utf8CodeUnitCount
             }
             return nil
         case "%":
+            if hasIgnoringCase("%0d%0a", at: i) { return i + 6 }
             return hasIgnoringCase("%0a", at: i) || hasIgnoringCase("%0d", at: i) ? i + 3 : nil
         case "<": return has("<br", at: i) ? i + 3 : nil
         default: return nil
@@ -1118,6 +1202,13 @@ extension Scanner {
     private func value(from start: Int) -> (range: Range<Int>?, end: Int, resume: Int) {
         var i = gapEnd(from: start)
         if has("**", at: i) { i = gapEnd(from: i + 2) }
+        // In `${DB_PASSWORD:-\"…\"}` steht ein maskiertes Anführungszeichen hinter `:-`.
+        if i < count, bytes[i] == "-" {
+            let afterDash = backslashesEnd(from: i + 1)
+            if afterDash > i + 1, afterDash < count, classes[Int(bytes[afterDash])] & quotes != 0 {
+                i += 1
+            }
+        }
         guard i < count else { return (nil, count, count) }
 
         let quote = backslashesEnd(from: i)
@@ -1141,7 +1232,7 @@ extension Scanner {
                     let end = valueEnd(from: next)
                     if end > next { return (content..<end, end, close) }
                 }
-                return (close > content ? content..<close : nil, close, close)
+                return (close > content ? content..<close : nil, close, content)
             }
             // Nicht geschlossen, etwa abgeschnitten: alles bis zum Zeilenende. Endet dagegen nur der Text davor,
             // wie in `"password=" + x`, gibt es keinen Wert.
@@ -1222,13 +1313,38 @@ extension Scanner {
                 i = next.end
                 isClosed =
                     next.isSingle == quote.isSingle
-                    && (i == count || classes[Int(bytes[i])] & alphanumerics == 0)
+                    && !isAlphanumeric(at: i)
             }
             cache.typographic[kind] = (quote.end..<i, isClosed)
         }
         let found = cache.typographic[kind]
-        // Endet nur der Text davor, wie in `„password=“ steht dort`, gibt es keinen Wert.
-        return found.isClosed || valueEnd(from: start) > quote.end ? found.range.upperBound : start
+        if found.isClosed || valueEnd(from: start) > quote.end {
+            return found.range.upperBound
+        }
+        // Endet nur der Text davor, wie in `„password=“ steht dort`, ist das Zeichen das schließende
+        // eines früheren und es gibt keinen Wert. Ein öffnendes Zeichen löscht auch bei folgendem
+        // Leerraum oder Satzzeichen den Rest der Zeile.
+        return hasEarlierTypographicQuote(before: start, isSingle: quote.isSingle)
+            ? start : found.range.upperBound
+    }
+
+    /// Steht vor `start` in derselben Zeile eine ungerade Zahl gleichartiger typografischer Zeichen?
+    private func hasEarlierTypographicQuote(before start: Int, isSingle: Bool) -> Bool {
+        var lineStart = start
+        while lineStart > 0, bytes[lineStart - 1] != "\n", bytes[lineStart - 1] != "\r" {
+            lineStart -= 1
+        }
+        var count = 0
+        var i = lineStart
+        while i < start {
+            if let next = typographicQuote(at: i) {
+                if next.isSingle == isSingle { count += 1 }
+                i = next.end
+            } else {
+                i += 1
+            }
+        }
+        return count % 2 == 1
     }
 
     /// Ein Wert ohne Anführungszeichen reicht bis zum Leerraum. Satzzeichen gehören dazu, solange danach weder
@@ -1380,6 +1496,41 @@ extension Scanner {
 
     private func typographicQuoteStart(before end: Int) -> Int? {
         [end - 3, end - 2].first { typographicQuote(at: $0)?.end == end }
+    }
+
+    /// Buchstabe oder Ziffer an `i`, auch außerhalb von ASCII.
+    private func isAlphanumeric(at i: Int) -> Bool {
+        guard i < count else { return false }
+        let first = bytes[i]
+        if first < 0x80 { return classes[Int(first)] & alphanumerics != 0 }
+        let length: Int
+        var scalar: UInt32
+        if first & 0xE0 == 0xC0 {
+            length = 1
+            scalar = UInt32(first & 0x1F)
+        } else if first & 0xF0 == 0xE0 {
+            length = 2
+            scalar = UInt32(first & 0x0F)
+        } else if first & 0xF8 == 0xF0 {
+            length = 3
+            scalar = UInt32(first & 0x07)
+        } else {
+            return false
+        }
+        guard i + length < count else { return false }
+        for offset in 1...length {
+            let byte = bytes[i + offset]
+            guard byte & 0xC0 == 0x80 else { return false }
+            scalar = (scalar << 6) | UInt32(byte & 0x3F)
+        }
+        guard let scalar = Unicode.Scalar(scalar) else { return false }
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+            .decimalNumber, .letterNumber, .otherNumber:
+            return true
+        default:
+            return false
+        }
     }
 
     /// U+200B bis U+200D, U+2060 und U+FEFF

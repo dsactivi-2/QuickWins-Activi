@@ -17,7 +17,7 @@ Er liest den Text Byte für Byte statt mit regulären Ausdrücken. `NSRegularExp
 | Slack | `xox?-`, `xapp-`, `xwfp-`, Webhook-Adressen |
 | Stripe | `sk_live_`, `rk_live_`, `sk_org_live_`, jeweils auch `test` und `prod`, dazu `whsec_`. Veröffentlichbare Schlüssel (`pk_`) bleiben |
 | JWT | `eyJ…`, auch abgeschnitten |
-| Private Schlüssel | PEM- und PGP-Blöcke. Ohne Ende auch mit Zeilennummern, Log-Präfix, Kommentarzeichen, Kopfzeilen oder Farbcodes |
+| Private Schlüssel | PEM- und PGP-Blöcke, auch ohne BEGIN- oder END-Zeile. Ohne Ende auch mit Zeilennummern, Log-Präfix, Kommentarzeichen, Kopfzeilen oder Farbcodes |
 | Header | `Authorization: Bearer`, `Basic`, `Token`, `Bot` und `ApiKey`, dazu `Bearer` mit langem Wert |
 | URLs | `nutzer:passwort@`, langer Wert vor `@` |
 | Zuweisungen | `password=`, `API_KEY:`, `"clientSecret": "…"`, `Passwort: …`, `pass=`, `credentials:`, `STRIPE_KEY=`, `AWS Secret Access Key [None]:` und ähnliche Namen. Dazu jeder Name auf `_KEY`, mit den Ausnahmen unten |
@@ -40,7 +40,7 @@ So bleiben Namen wie `sk-toggleable-2-content` stehen.
 - `+`, `/`, `=`, `...` und `…` kommen nicht vor.
 - Jede Zeile mit Wörtern enthält ein durchgehend kleingeschriebenes Wort mit mindestens drei Buchstaben. Ab der zweiten Zeile sind es mindestens zwei Wörter.
 
-**Verschachtelte Zuweisungen:** Ein Wert ohne Anführungszeichen kann den nächsten Namen enthalten, etwa in `password: abc,api_key: …`, `secret = {apiKey: "…"}` oder mit ausgeschriebenem `\n` dazwischen, wie in JSON. Der Filter sucht deshalb auch innerhalb eines gelöschten Werts weiter und entfernt den Wert des enthaltenen Namens mit. Das gilt auch, wenn der zweite Name oder Wert ungewöhnlich geschrieben ist: `Token: abc\n„Passwort“: „…“`, `DB_PASSWORD=abc\npassword.value=…`, `credentials: {token: „zwei …“}`.
+**Verschachtelte Zuweisungen:** Ein Wert ohne Anführungszeichen kann den nächsten Namen enthalten, etwa in `password: abc,api_key: …`, `secret = {apiKey: "…"}` oder mit ausgeschriebenem `\n` dazwischen, wie in JSON. Der Filter sucht deshalb auch innerhalb eines gelöschten Werts weiter und entfernt den Wert des enthaltenen Namens mit. Das gilt auch, wenn der zweite Name oder Wert ungewöhnlich geschrieben ist: `Token: abc\n„Passwort“: „…“`, `DB_PASSWORD=abc\npassword.value=…`, `credentials: {token: „zwei …“}`. Ähnlich verschwindet ein Geheimnis in einem Wert mit denselben Anführungszeichen, etwa `DB_PASSWORD="$(PGPASSWORD="…" psql)"`, und hinter einem maskierten Anführungszeichen nach `:-` wie `${DB_PASSWORD:-\"…\"}`.
 
 Farbcodes, JSON-Escapes (`\u003d`) und URL-Kodierung (`%3D`) direkt vor einem Schlüssel stören nicht.
 
@@ -53,10 +53,10 @@ Die Formate stammen aus den Regeln von Gitleaks v8.30.1 und den Seiten der Anbie
 - Werte nach einem Schalter ohne Anführungszeichen, die mit `-` beginnen, sie gelten als nächster Schalter
 - Name und Wert als zwei Argumente: `getenv("API_KEY", "…")`, `define('DB_PASSWORD', '…')`, `gh secret set NAME --body …`, `aws configure set aws_secret_access_key …`
 - Aufrufe, Listen und zusammengesetzte Werte: `Token("…")`, `let token: [String] = ["…"]`, `secret = {a: 1, value: "…"}`, `{"password":{"value":"…"}}`, der zweite Teil von `password = "a" + "…"`
-- ein geheimer Name in einem Wert, der selbst in den gleichen Anführungszeichen steht: `export TOKEN="$(PGPASSWORD="…" psql)"`, `DB_PASSWORD="${DB_PASSWORD:-"…"}"`. Ebenso, wenn ein schließendes Anführungszeichen fehlt: `password="abc, token="…"`, oder der äußere Wert direkt hinter dem inneren Trennzeichen endet und ein Satzzeichen folgt: `credentials="password="}…`. Das gilt nur, wenn der äußere Name in üblicher Schreibweise dasteht. Bei `password.value`, `password-1`, `„Passwort“`, `API  Key` und `"--password" "…"` verschwindet auch das innere Geheimnis
-- ein maskiertes Anführungszeichen hinter `:-`, wie in JSON: `${DB_PASSWORD:-\"…\"}`
 - der Rest eines gekürzten Schlüssels zwischen Anfangs- und Endzeile, wenn er wie normaler Text aussieht: ein einzelnes kleingeschriebenes Stück ohne Zeilenumbruch (`-----BEGIN PRIVATE KEY----- abcd -----END PRIVATE KEY-----`) oder ein Stück, das wie ein Wort geschrieben ist (`abcd`, `Abcd`, `ABCD`), neben normalem Text in derselben Zeile. Ebenso eine Zeile nur aus Ziffern (`9090`), wenn im Block sonst nur normaler Text steht
+- sehr schmale Schlüsselzeilen in einem Block ohne END- oder ohne BEGIN-Zeile: Eine Zeile zählt ab 16 Zeichen mit mindestens einem Zeichen außer Buchstaben oder ab 40 Zeichen mit Groß- und Kleinbuchstaben; eine kurze letzte Zeile nur, wenn die Zeile davor gleich aufgebaut ist. Bei Blöcken ohne BEGIN zählen zusätzlich Zeilen ab 12 Zeichen mit Ziffer und `+`, `/` oder `=`
 - typografische Anführungszeichen als Escape (`\u201e`, `&bdquo;`) und ein Doppelpunkt innerhalb der Anführungszeichen des Namens: `„Passwort:“ …`
+- verschachtelte gleiche typografische Zeichen: In `password: “mein “altes” geheim7x”` endet der Wert beim inneren `”`, ` geheim7x”` bleibt stehen
 - ein Schalter in Anführungszeichen mit einem Wert ohne: `"--password" …`
 - Namen in runden, geschweiften oder spitzen Klammern: `(password)=…`, `{password}: …`, `<password>=…`. `$(PWD):/app` und `(token) => …` sind in Code zu häufig
 - Nullbreitenzeichen im Namen oder direkt vor den Anführungszeichen des Werts. Zwischen Name und Trennzeichen stören sie nicht. Ebenso ein geschütztes Leerzeichen im Namen: `API Key` mit U+00A0
@@ -94,9 +94,9 @@ Die Formate stammen aus den Regeln von Gitleaks v8.30.1 und den Seiten der Anbie
 
 **Bewusste Entscheidung vom 25.12.2026:** Dasselbe gilt nach Schaltern wie `--password` oder `--token`: Aus `Nutze --password statt …` wird `Nutze --password [ENTFERNT] …`, auch in einem normalen Satz.
 
-Ebenso verschwindet das Wort nach `Authorization: Bearer`. In `secret = {label: "…"}` verschwindet der Text in den Anführungszeichen auch dann, wenn der innere Name harmlos ist, und in `password: abc,user: name` der Name `user:` mit. Ohne Doppelpunkt oder Gleichheitszeichen bleibt der Satz stehen (`Das Passwort ist geändert`), ebenso leere Werte und Angaben wie `true`, `null` oder `string`.
+Ebenso verschwindet das Wort nach `Authorization: Bearer`. In `secret = {label: "…"}` verschwindet der Text in den Anführungszeichen auch dann, wenn der innere Name harmlos ist, und in `password: abc,user: name` der Name `user:` mit. Ohne Doppelpunkt oder Gleichheitszeichen bleibt der Satz stehen (`Das Passwort ist geändert`), ebenso leere Werte und Angaben wie `true`, `null` oder `string`. In `curl --pass secret --key file` verliert `--key` auch `file`.
 
-Fehlt das schließende Anführungszeichen, verschwindet der Rest der Zeile: Aus `Token: "offen und mehr` wird `Token: "[ENTFERNT]`. Bei `„` gilt das auch, wenn der Text mit `"` statt `“` endet. Folgt auf das schließende Zeichen direkt weiterer Text wie in `password='a'"b"` oder `password="a"b`, verschwindet ebenfalls der Rest der Zeile.
+Fehlt das schließende Anführungszeichen, verschwindet der Rest der Zeile: Aus `Token: "offen und mehr` wird `Token: "[ENTFERNT]`. Bei einem typografischen Zeichen wie `„` verschwindet auch das öffnende Zeichen mit; ein `"` statt `“` schließt nicht, aus `Token: „offen und mehr"` wird `Token: [ENTFERNT]`. Auch Leerraum oder Satzzeichen direkt nach `„` ändern daran nichts: `Token: „ geheim7x` wird zu `Token: [ENTFERNT]`. Folgt auf das schließende Zeichen direkt weiterer Text wie in `password='a'"b"` oder `password="a"b`, verschwindet ebenfalls der Rest der Zeile.
 
 Zwischen Anfang und Ende eines erwähnten Schlüsselblocks verschwindet auch normaler Text, sobald dort ein Commit-Hash, ein Pfad, ein Name wie `SecretFilter` oder eine Überschrift aus einem Wort steht (Bedingung oben).
 
