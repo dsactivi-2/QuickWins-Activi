@@ -4,7 +4,7 @@ Arbeitstagebuch, das sich aus Sitzungen mit Claude Code, Codex, Hermes und Pi se
 
 **Stand:** Projektgerüst, Regeln, Prüfungen und Backlog. Dazu das schlichte Activi-Design für App und Dashboard mit Beispieldaten. Die App ist noch nicht an den Speicher angebunden, der Server fehlt noch.
 
-`swift run QuickWinsApp` öffnet das Beispiel-Tagebuch auf dem Mac. Die Dashboard-Vorlage liegt unter `Sources/QuickWinsServer/Dashboard/`, `index.html` lässt sich direkt im Browser öffnen.
+`swift run QuickWinsApp` öffnet das Beispiel-Tagebuch auf dem Mac. `quickwins mcp --source <programm>` öffnet das Tagebuch für Agenten, gelesene Einträge gehen dabei an den Anbieter des Modells, siehe [Architektur](docs/architektur.md#mcp-server). Die Dashboard-Vorlage liegt unter `Sources/QuickWinsServer/Dashboard/`, `index.html` lässt sich direkt im Browser öffnen.
 
 ## Main-Schutz einschalten
 

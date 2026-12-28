@@ -444,3 +444,52 @@ func sucheFindetGenauDenText(text: String) throws {
     #expect(try store.list(createdIn: day, project: "x", source: .codex, text: "AL").count == 1)
     #expect(try store.list(text: "").count == 3)
 }
+
+/// Blättert bis zum Ende und ruft zwischen den Seiten `between` auf.
+private func pages(
+    _ store: Store, limit: Int, text: String? = nil, between: () throws -> Void = {}
+) throws -> [[String]] {
+    var result: [[String]] = []
+    var position: Store.Page.Position?
+    repeat {
+        let page = try store.page(limit: limit, after: position, text: text)
+        result.append(page.entries.map(\.summary))
+        position = page.next
+        try between()
+    } while position != nil && result.count < 100
+    return result
+}
+
+@Test func blaetternLiefertAllesGenauEinmal() throws {
+    let diary = TemporaryDiary()
+    let store = try diary.open()
+    #expect(try pages(store, limit: 2) == [[]])
+    for number in 1...4 { try store.upsert(entry("\(number)", at: Double(number))) }
+    let deleted = try store.upsert(entry("gelöscht", at: 2.5))
+    try store.delete(deleted.id)
+    // Genau volle letzte Seite: danach folgt keine leere mehr.
+    #expect(try pages(store, limit: 2) == [["4", "3"], ["2", "1"]])
+    #expect(try pages(store, limit: 3) == [["4", "3", "2"], ["1"]])
+}
+
+@Test func neueUndGeaenderteEintraegeStoerenDasBlaetternNicht() throws {
+    let diary = TemporaryDiary()
+    let store = try diary.open()
+    // Alle zur gleichen Zeit: Hier entscheidet nur noch die Kennung.
+    for number in 1...7 { try store.upsert(entry("\(number)", session: "\(number)", at: 0.1)) }
+    let seen = try pages(store, limit: 2) {
+        try store.upsert(entry("neu", at: 5_000))
+        for number in 1...7 { try store.upsert(entry("\(number)", session: "\(number)", at: 9)) }
+    }
+    #expect(seen.flatMap { $0 }.sorted() == (1...7).map(String.init))
+}
+
+@Test func blaetternDurchSuchtrefferUeberspringtAnderes() throws {
+    let diary = TemporaryDiary()
+    let store = try diary.open()
+    for number in 1...9 {
+        try store.upsert(entry(number % 3 == 0 ? "ÖFFNEN \(number)" : "x", at: Double(number)))
+    }
+    #expect(
+        try pages(store, limit: 2, text: "öffnen") == [["ÖFFNEN 9", "ÖFFNEN 6"], ["ÖFFNEN 3"]])
+}

@@ -13,6 +13,10 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.6.0"),
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.1"),
+        // 0.12 ist die letzte Reihe für macOS 14, siehe ADR 0004.
+        .package(
+            url: "https://github.com/modelcontextprotocol/swift-sdk.git",
+            .upToNextMinor(from: "0.12.1")),
     ],
     targets: [
         .target(
@@ -25,6 +29,7 @@ let package = Package(
             dependencies: [
                 "QuickWinsCore",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                .product(name: "MCP", package: "swift-sdk"),
             ],
             swiftSettings: strict
         ),
@@ -32,6 +37,11 @@ let package = Package(
             name: "QuickWinsCoreTests",
             dependencies: ["QuickWinsCore", .product(name: "GRDB", package: "GRDB.swift")],
             resources: [.copy("Fixtures")],
+            swiftSettings: strict
+        ),
+        .testTarget(
+            name: "QuickWinsCLITests",
+            dependencies: ["QuickWinsCLI", "QuickWinsCore"],
             swiftSettings: strict
         ),
     ]

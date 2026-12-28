@@ -31,6 +31,23 @@ public struct Store: Sendable {
         public var entry: Entry
     }
 
+    /// Ein Teil der Liste. `next` ist leer, wenn nichts mehr folgt.
+    public struct Page: Equatable, Sendable {
+        /// Der letzte schon gelieferte Eintrag. Hängt nur an Werten, die ein neuer Eintrag nicht verschiebt.
+        public struct Position: Equatable, Sendable {
+            public var createdAt: Date
+            public var id: UUID
+
+            public init(createdAt: Date, id: UUID) {
+                self.createdAt = createdAt
+                self.id = id
+            }
+        }
+
+        public var entries: [Entry]
+        public var next: Position?
+    }
+
     private static let schemaVersion = 1
     /// Kennung im Dateikopf, "QWIN" in ASCII. Bleibt für immer gleich.
     private static let applicationID = 0x5157_494E
@@ -128,6 +145,49 @@ public struct Store: Sendable {
         createdIn: Range<Date>? = nil, project: String? = nil, source: Source? = nil,
         text: String? = nil
     ) throws -> [Entry] {
+        let request = Self.request(createdIn: createdIn, project: project, source: source)
+            .order(Column("createdAt").desc, Column("number").desc)
+        let entries = try database.read { try request.fetchAll($0) }.map(\.entry)
+        // shortcut: liest alle passenden Zeilen, bei spürbar langsamer Suche auf FTS5 umstellen
+        return entries.filter { Self.contains($0, text) }
+    }
+
+    /// Wie `list`, aber höchstens `limit` Einträge ab `after`, zum Weiterblättern mit `Page.next`.
+    ///
+    /// Neue Einträge zwischen zwei Seiten verdoppeln nichts und lassen nichts aus. Bei gleicher
+    /// Zeit entscheidet `id` statt der Nummer, weil sich die Nummer mit jeder Änderung verschiebt.
+    public func page(
+        limit: Int, after: Page.Position? = nil, createdIn: Range<Date>? = nil,
+        project: String? = nil, source: Source? = nil, text: String? = nil
+    ) throws -> Page {
+        precondition(limit > 0)
+        var request = Self.request(createdIn: createdIn, project: project, source: source)
+            .order(Column("createdAt").desc, Column("id").desc)
+        if let after {
+            let time = after.createdAt.timeIntervalSinceReferenceDate
+            request = request.filter(
+                Column("createdAt") < time
+                    || (Column("createdAt") == time && Column("id") < after.id))
+        }
+        var entries: [Entry] = try database.read { [request] db in
+            var found: [Entry] = []
+            let rows = try request.fetchCursor(db)
+            // Ein Eintrag mehr als verlangt zeigt, ob noch etwas folgt.
+            while found.count <= limit, let entry = try rows.next()?.entry {
+                if Self.contains(entry, text) { found.append(entry) }
+            }
+            return found
+        }
+        guard entries.count > limit else { return Page(entries: entries, next: nil) }
+        entries.removeLast()
+        return Page(
+            entries: entries,
+            next: entries.last.map { Page.Position(createdAt: $0.createdAt, id: $0.id) })
+    }
+
+    private static func request(
+        createdIn: Range<Date>?, project: String?, source: Source?
+    ) -> QueryInterfaceRequest<Row> {
         var request = Row.filter(Column("deletedAt") == nil)
         if let createdIn {
             request =
@@ -137,16 +197,14 @@ public struct Store: Sendable {
         }
         if let project { request = request.filter(Column("project") == project) }
         if let source { request = request.filter(Column("source") == source.rawValue) }
-        request = request.order(Column("createdAt").desc, Column("number").desc)
-        let entries = try database.read { try request.fetchAll($0) }.map(\.entry)
+        return request
+    }
 
-        guard let text, !text.isEmpty else { return entries }
-        // LIKE kennt Groß- und Kleinschreibung nur für ASCII, "Öffnen" fände "öffnen" nicht.
-        // shortcut: liest alle passenden Zeilen, bei spürbar langsamer Suche auf FTS5 umstellen
-        return entries.filter { entry in
-            [entry.summary, entry.openItems].contains {
-                $0.range(of: text, options: .caseInsensitive) != nil
-            }
+    // LIKE kennt Groß- und Kleinschreibung nur für ASCII, "Öffnen" fände "öffnen" nicht.
+    private static func contains(_ entry: Entry, _ text: String?) -> Bool {
+        guard let text, !text.isEmpty else { return true }
+        return [entry.summary, entry.openItems].contains {
+            $0.range(of: text, options: .caseInsensitive) != nil
         }
     }
 
