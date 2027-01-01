@@ -11,7 +11,7 @@ let package = Package(
         .executable(name: "quickwins", targets: ["QuickWinsCLI"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.6.0"),
+        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.2"),
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.1"),
     ],
     targets: [
