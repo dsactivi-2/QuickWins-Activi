@@ -4,6 +4,7 @@ import GRDB
 public enum StoreError: LocalizedError, Equatable {
     case newerSchema(Int)
     case notFound(UUID)
+    case changedMeanwhile(UUID)
     case missingLinkTarget(String)
     case foreignDatabase(String)
 
@@ -14,6 +15,8 @@ public enum StoreError: LocalizedError, Equatable {
                 + "Bitte QuickWins aktualisieren. QuickWins hat nichts daran geändert."
         case .notFound(let id):
             "Es gibt keinen Eintrag mit der Kennung \(id)."
+        case .changedMeanwhile(let id):
+            "Der Eintrag mit der Kennung \(id) wurde inzwischen geändert. Bitte neu laden."
         case .missingLinkTarget(let path):
             "\(path) ist ein Symlink, dessen Ziel fehlt. Bitte den Symlink korrigieren oder löschen."
         case .foreignDatabase(let path):
@@ -98,10 +101,12 @@ public struct Store: Sendable {
     }
 
     /// Änderung von Hand. `source` und `sessionID` bleiben, damit die Sitzung erkennbar bleibt.
+    /// - Parameter expected: die Fassung, die der Mensch vor sich hatte. Steht inzwischen eine andere
+    ///   im Tagebuch, bleibt sie, und es kommt `StoreError.changedMeanwhile`.
     /// - Returns: der Eintrag, wie er jetzt gespeichert ist
     @discardableResult
-    public func update(_ entry: Entry) throws -> Entry {
-        try changeByHand(entry.id) {
+    public func update(_ entry: Entry, expected: Entry? = nil) throws -> Entry {
+        try changeByHand(entry.id, expected: expected) {
             $0.createdAt = entry.createdAt
             $0.project = entry.project
             $0.summary = entry.summary
@@ -110,8 +115,9 @@ public struct Store: Sendable {
     }
 
     /// Leert den Inhalt und behält eine Markierung für Automatik und Abgleich.
-    public func delete(_ id: UUID) throws {
-        try changeByHand(id) {
+    /// - Parameter expected: wie bei `update`
+    public func delete(_ id: UUID, expected: Entry? = nil) throws {
+        try changeByHand(id, expected: expected) {
             $0.deletedAt = Date()
             $0.project = ""
             $0.summary = ""
@@ -159,10 +165,15 @@ public struct Store: Sendable {
 
     @discardableResult
     private func changeByHand(
-        _ id: UUID, _ change: @Sendable (inout Entry) -> Void
+        _ id: UUID, expected: Entry?, _ change: @Sendable (inout Entry) -> Void
     ) throws -> Entry {
         try database.write { db in
             guard var entry = try Self.find(id, db) else { throw StoreError.notFound(id) }
+            if let expected {
+                guard entry.createdAt == expected.createdAt, entry.project == expected.project,
+                    entry.summary == expected.summary, entry.openItems == expected.openItems
+                else { throw StoreError.changedMeanwhile(id) }
+            }
             change(&entry)
             entry.updatedAt = Date()
             entry.isEditedByHand = true

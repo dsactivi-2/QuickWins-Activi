@@ -2,9 +2,22 @@
 
 Arbeitstagebuch, das sich aus Sitzungen mit Claude Code, Codex, Hermes und Pi selbst füllt. Native Mac-App, dazu ein Dashboard auf dem eigenen Server zum Verwalten und Synchronisieren.
 
-**Stand:** Projektgerüst, Regeln, Prüfungen und Backlog. Dazu das schlichte Activi-Design für App und Dashboard mit Beispieldaten. Die App ist noch nicht an den Speicher angebunden, der Server fehlt noch.
+**Stand:** Die Mac-App zeigt, sucht, filtert und ändert die Einträge des Tagebuchs. Dazu stehen Speicher, Secret-Filter, der Leser für Claude Code und die Vorlage des Dashboards. Der Server fehlt noch.
 
-`swift run QuickWinsApp` öffnet das Beispiel-Tagebuch auf dem Mac. Die Dashboard-Vorlage liegt unter `Sources/QuickWinsServer/Dashboard/`, `index.html` lässt sich direkt im Browser öffnen.
+## Mac-App
+
+Gebraucht werden macOS 14 oder neuer und zum Bauen Xcode oder die Command Line Tools mit Swift 6.2 oder neuer.
+
+```sh
+python3 scripts/app_bauen.py
+open .build/Tagebuch.app
+```
+
+- Die App liegt danach in `.build/Tagebuch.app`, läuft auf der Architektur des Macs, auf dem sie gebaut wurde, und lässt sich an jeden Ort kopieren und per Doppelklick starten. Sie ist nicht signiert und nicht zur Weitergabe gedacht.
+- Das Tagebuch liegt unter `~/Library/Application Support/quickwins-activi/tagebuch.sqlite`. `QUICKWINS_DB` wählt eine andere Datei. Zum Ausprobieren ohne das echte Tagebuch: `QUICKWINS_DB=/tmp/probe/tagebuch.sqlite swift run QuickWinsApp`.
+- Tasten, Ansichten und die Prüfung mit VoiceOver stehen in [Design](docs/design.md).
+
+Die Dashboard-Vorlage liegt unter `Sources/QuickWinsServer/Dashboard/`, `index.html` lässt sich direkt im Browser öffnen.
 
 ## Main-Schutz einschalten
 

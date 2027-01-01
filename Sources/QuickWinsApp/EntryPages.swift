@@ -14,11 +14,11 @@ struct OpenItem: Equatable {
     }
 }
 
-/// Eine Seite mit allen Einträgen eines Tages.
+/// Eine Seite mit den Einträgen eines Tages.
 struct DayPage: View {
+    let model: DiaryModel
     let day: DiaryDay
     var openItems: [OpenItem] = []
-    let edit: (Entry) -> Void
 
     var subtitle: String {
         let year = Calendar.current.component(.year, from: day.date)
@@ -28,41 +28,24 @@ struct DayPage: View {
     }
 
     var body: some View {
-        EntryPage(title: day.date.dayTitle, subtitle: subtitle, openItems: openItems) {
-            ForEach(day.entries) { EntryRow(entry: $0, edit: edit) }
-        }
+        EntryPage(
+            model: model, title: day.date.dayTitle, subtitle: subtitle, total: day.entries.count,
+            openItems: openItems)
     }
 }
 
 struct SearchPage: View {
     let model: DiaryModel
-    let results: [DiaryDay]
+    let hits: Hits
     let openItems: [OpenItem]
 
     var body: some View {
-        let count = results.reduce(0) { $0 + $1.entries.count }
+        let count = hits.entries.count
         let title = count == 0 ? "Nichts gefunden" : counted(count, "Treffer", "Treffer")
         EntryPage(
-            title: title, subtitle: "Suche nach „\(model.searchText.trimmed)“", openItems: openItems
-        ) {
-            if results.isEmpty {
-                Line()
-                Text("Kein Eintrag enthält alle diese Wörter. Versuche es mit weniger Wörtern.")
-                    .font(Theme.text())
-                    .lineSpacing(5)
-                    .foregroundStyle(Theme.ink)
-                    .padding(.vertical, Theme.square)
-            }
-            ForEach(results) { day in
-                Text(day.date.fullTitle)
-                    .font(Theme.text())
-                    .foregroundStyle(Theme.soft)
-                    .padding(.top, Theme.square)
-                    .padding(.bottom, Theme.square / 2)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(day.entries) { EntryRow(entry: $0, edit: model.edit) }
-            }
-        }
+            model: model, title: title, subtitle: hits.filter.title, showsDates: true, total: count,
+            openItems: openItems
+        )
         .onChange(of: title, initial: true) {
             AccessibilityNotification.Announcement(title).post()
         }
@@ -70,20 +53,21 @@ struct SearchPage: View {
 }
 
 /// Überschrift und Einträge, im schmalen Fenster darunter die offenen Punkte.
-private struct EntryPage<Content: View>: View {
+private struct EntryPage: View {
+    let model: DiaryModel
     let title: String
     let subtitle: String
+    var showsDates = false
+    /// Alle Einträge, auch die noch nicht gezeigten.
+    let total: Int
     let openItems: [OpenItem]
-    @ViewBuilder let content: Content
+    @FocusState private var focus: Entry.ID?
     @StateObject private var scroller = PageScroller()
 
     var body: some View {
         ScrollView {
             // Eine LazyVStack schätzt die Höhe und baut den Eintrag im Fokus ab, „Ende“ und Tab
-            // gingen dann fehl.
-            // shortcut: baut alle Einträge auf (1000 Treffer 2 bis 4,4 s, 10.000 rund 37 s). Mit #15
-            // braucht es eine Obergrenze mit „Weitere anzeigen“, auch für Tage mit sehr vielen
-            // Einträgen, und eine kurze Verzögerung beim Tippen in der Suche.
+            // gingen dann fehl. Deshalb baut die Seite nur `DiaryModel.pageSize` Einträge auf einmal.
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title)
@@ -96,7 +80,30 @@ private struct EntryPage<Content: View>: View {
                         .foregroundStyle(Theme.soft)
                         .padding(.top, 6)
                         .padding(.bottom, 14)
-                    content
+                    if total == 0 {
+                        Line()
+                        Text(
+                            "Kein Eintrag passt dazu. Versuche es mit weniger Wörtern oder Filtern."
+                        )
+                        .font(Theme.text())
+                        .lineSpacing(5)
+                        .foregroundStyle(Theme.ink)
+                        .padding(.vertical, Theme.square)
+                    }
+                    ForEach(model.shown) { day in
+                        if showsDates {
+                            Text(day.date.fullTitle)
+                                .font(Theme.text())
+                                .foregroundStyle(Theme.soft)
+                                .padding(.top, Theme.square)
+                                .padding(.bottom, Theme.square / 2)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        ForEach(day.entries) { entry in
+                            EntryRow(model: model, entry: entry, focus: $focus)
+                        }
+                    }
+                    if model.shownCount < total { MoreButton(model: model, total: total) }
                 }
                 .padding(.top, 18)
                 .padding(.bottom, Theme.square)
@@ -114,6 +121,39 @@ private struct EntryPage<Content: View>: View {
         // Sonst springt Tab nach dem letzten Eintrag mitten in die Seite statt zur Suche.
         .focusSection()
         .onKeyPress(keys: Set(PageScroller.steps.keys)) { scroller.scroll($0.key) }
+        .onChange(of: model.focusRequest) { _, entry in
+            guard let entry else { return }
+            focus = entry
+            model.focusRequest = nil
+        }
+    }
+}
+
+/// Steht unter den gezeigten Einträgen. Tab erreicht den Knopf auch ohne die Systemeinstellung
+/// „Tastaturnavigation“, sonst kämen Nutzer ohne Maus nicht an die übrigen Einträge.
+private struct MoreButton: View {
+    let model: DiaryModel
+    let total: Int
+    @FocusState private var isFocused: Bool
+    @StateObject private var scroller = PageScroller()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Line()
+            Button("Weitere anzeigen (\(model.shownCount) von \(total))", action: model.showMore)
+                .buttonStyle(PlainButton())
+                .focusable(false)
+                .background(ScrollProbe(scroller: scroller))
+                .focusable()
+                .focused($isFocused)
+                .onChange(of: isFocused) { if isFocused { scroller.reveal() } }
+                .onKeyPress(keys: [.return, .space]) { _ in
+                    model.showMore()
+                    return .handled
+                }
+                .modifier(FocusFrame(isFocused: isFocused))
+                .padding(.vertical, Theme.square)
+        }
     }
 }
 
@@ -243,11 +283,16 @@ struct ScrollProbe: NSViewRepresentable {
 
 /// Projekt und Uhrzeit, darunter der Text, unten die Quelle.
 struct EntryRow: View {
+    let model: DiaryModel
     let entry: Entry
-    let edit: (Entry) -> Void
-    @FocusState private var isFocused: Bool
-    @FocusState private var isButtonFocused: Bool
+    @FocusState.Binding var focus: Entry.ID?
+    @FocusState private var button: Action?
     @StateObject private var scroller = PageScroller()
+
+    private enum Action: String {
+        case edit = "bearbeiten"
+        case delete = "löschen"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -270,18 +315,15 @@ struct EntryRow: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: 610, alignment: .leading)
                 .padding(.top, 6)
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 18) {
                 Text(entry.source.title)
                     .accessibilityLabel("Quelle: \(entry.source.title)")
                 if entry.isEditedByHand && entry.source != .manual {
                     Text("Von Hand geändert")
                 }
                 Spacer(minLength: 0)
-                Button("Bearbeiten") { edit(entry) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.accent)
-                    .focused($isButtonFocused)
-                    .accessibilityLabel("Eintrag zu \(entry.projectTitle) bearbeiten")
+                actionButton("Bearbeiten", .edit, perform: edit)
+                actionButton("Löschen", .delete, perform: askToDelete)
             }
             .font(Theme.text(14))
             .foregroundStyle(Theme.soft)
@@ -290,19 +332,35 @@ struct EntryRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Eintrag, \(entry.createdAt.timeTitle) Uhr, \(entry.projectTitle)")
-        .accessibilityAction(named: "Bearbeiten") { edit(entry) }
+        .accessibilityAction(named: "Bearbeiten", edit)
+        .accessibilityAction(named: "Löschen", askToDelete)
         .contentShape(.rect)
         .background(ScrollProbe(scroller: scroller))
         .focusable()
-        .focused($isFocused)
-        .onChange(of: isFocused) { if isFocused { scroller.reveal() } }
-        .onChange(of: isButtonFocused) { if isButtonFocused { scroller.reveal() } }
-        .modifier(FocusFrame(isFocused: isFocused))
+        .focused($focus, equals: entry.id)
+        // Einen Schritt später: Nach dem Löschen oder Nachladen steht der Ort erst dann fest.
+        .onChange(of: focus) { if focus == entry.id { Task { scroller.reveal() } } }
+        .onChange(of: button) { if button != nil { scroller.reveal() } }
+        .modifier(FocusFrame(isFocused: focus == entry.id))
         .padding(.vertical, Theme.square)
         .overlay(alignment: .top) { Line() }
         .onKeyPress(.return) {
-            edit(entry)
+            edit()
             return .handled
         }
+        .onDeleteCommand(perform: askToDelete)
+    }
+
+    private func edit() { model.edit(entry) }
+    private func askToDelete() { model.deletion = entry }
+
+    private func actionButton(
+        _ title: String, _ action: Action, perform: @escaping () -> Void
+    ) -> some View {
+        Button(title, action: perform)
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.accent)
+            .focused($button, equals: action)
+            .accessibilityLabel("Eintrag zu \(entry.projectTitle) \(action.rawValue)")
     }
 }

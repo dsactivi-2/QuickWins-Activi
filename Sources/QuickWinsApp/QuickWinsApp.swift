@@ -6,7 +6,7 @@ import SwiftUI
 struct QuickWinsApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @FocusState private var isSearchFocused: Bool
-    private let model = SampleData.model(SampleData.entries())
+    private let model = DiaryModel(file: DiaryFile { try Store.defaultURL() })
 
     init() {
         Theme.registerFonts()
@@ -16,6 +16,7 @@ struct QuickWinsApp: App {
         Window("Tagebuch", id: "tagebuch") {
             DiaryView(model: model, isSearchFocused: $isSearchFocused)
                 .frame(minWidth: 760, minHeight: 480)
+                .task { await model.follow() }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1040, height: 720)
@@ -29,12 +30,12 @@ struct QuickWinsApp: App {
                 Button("Suchen") { isSearchFocused = true }.keyboardShortcut("f")
             }
             CommandGroup(replacing: .help) {}
-            CommandMenu("Beispieldaten") {
-                Button("Gefülltes Tagebuch") {
-                    model.show(SampleData.model(SampleData.entries()))
-                }
-                Button("Leeres Tagebuch") { model.show(SampleData.model([])) }
-                Button("Tagebuch mit Fehler") { model.show(SampleData.unreadable()) }
+            // Auch ohne die Systemeinstellung „Tastaturnavigation“ mit der Tastatur erreichbar.
+            CommandMenu("Filter") {
+                ProjectPicker(model: model)
+                SourcePicker(model: model)
+                Divider()
+                Button("Suche und Filter aufheben") { model.filter = EntryFilter() }
             }
         }
     }
@@ -43,6 +44,7 @@ struct QuickWinsApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Ohne `.app`-Paket startet macOS das Programm sonst ohne Menü und ohne Tastatureingaben.
     func applicationWillFinishLaunching(_ notification: Notification) {
+        guard Bundle.main.bundleURL.pathExtension != "app" else { return }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
     }
